@@ -2,7 +2,7 @@
 
 Windows 10/11 x64 için Rust paket motoru, ayrı Windows hizmeti ve Tauri 2 + React/TypeScript + Vite arayüzü. Geliştirme sürümü: **0.3.0 alpha**.
 
-GoodbyeDPI ile aynı genel hedefe yönelik, sıfırdan yazılan bir uygulama. GoodbyeDPI kaynakları stratejileri anlamak için incelendi; üründe kodu veya çalıştırılabilir dosyası kullanılmaz. [Kaynak incelemesi](docs/GOODBYEDPI-RESEARCH.md). Paket yakalama için resmi **WinDivert 2.2.2-A x64** bağımlılığı kullanılır; çekirdek sürücüsü sıfırdan yazılmamıştır. Referans: [GoodbyeDPI-Turkey](https://github.com/cagritaskn/GoodbyeDPI-Turkey), [WinDivert API](https://reqrypt.org/windivert-doc.html).
+Sıfırdan yazılan bir DPI bypass uygulaması. GoodbyeDPI referans alınarak geliştirilmiştir ancak kodu veya çalıştırılabilir dosyası kullanılmamıştır. [Kaynak](docs/GOODBYEDPI-RESEARCH.md). Paket yakalama için resmi **WinDivert 2.2.2-A x64** bağımlılığı kullanılmıştır. çekirdek sürücüsü sıfırdan yazılmamıştır. Referans: [GoodbyeDPI-Turkey](https://github.com/cagritaskn/GoodbyeDPI-Turkey), [WinDivert API](https://reqrypt.org/windivert-doc.html).
 
 ## Bu sürüm
 
@@ -23,7 +23,7 @@ GoodbyeDPI ile aynı genel hedefe yönelik, sıfırdan yazılan bir uygulama. Go
 
 **Bu bir VPN değildir.** IP adresini gizlemez ve ek tünel şifrelemesi sağlamaz. “Motor çalışıyor” yalnızca paket motorunun durumudur; belirli bir sitenin açıldığının doğrulaması değildir. Daha hızlı veya daha etkili olduğu henüz kanıtlanmadı.
 
-17 Eylül 2026 bu bilgisayardaki testte **ters sıra / 2 bayt + hatalı checksum** ile Discord, Roblox ve iki servis API hedefi HTTP 200 döndürdü; motor kapalıyken aynı hedefler bağlantıyı sıfırladı. Sesli görüşme ve oyun oturumu test edilmedi. [0.3 canlı raporu](docs/LIVE-TEST-0.3.md).
+17 Eylül 2026 bilgisayarımdaki testte **ters sıra / 2 bayt + hatalı checksum** ile Discord, Roblox ve iki servis API hedefi HTTP 200 döndürdü. Motor kapalıyken aynı hedefler bağlantıyı sıfırladı. [0.3 canlı raporu](docs/LIVE-TEST-0.3.md).
 
 ## Çalıştırma
 
@@ -110,4 +110,3 @@ docs/                Mimari kararlar ve doğrulama planı
 ```
 
 TairaDPI kaynak kodu MIT lisanslıdır. WinDivert kendi lisansına tabidir; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) dosyasına bakın.
-
