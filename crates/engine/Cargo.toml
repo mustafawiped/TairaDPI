@@ -1,0 +1,25 @@
+[package]
+name = "taira-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+taira-protocol = { path = "../protocol" }
+sha2 = "0.10"
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+windows-sys = { workspace = true, features = ["Win32_System_IO"] }
+
+[dev-dependencies]
+proptest = "1"
+
+[[bench]]
+name = "packet"
+harness = false
+
+[[bench]]
+name = "stream"
+harness = false

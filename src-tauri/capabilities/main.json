@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Only the local main webview may use the six typed TairaDPI commands. No generic core, filesystem, shell, HTTP or autostart plugin commands are exposed to JavaScript.",
+  "windows": ["main"],
+  "webviews": ["main"],
+  "local": true,
+  "permissions": [
+    "allow-get-snapshot",
+    "allow-start-engine",
+    "allow-stop-engine",
+    "allow-save-settings",
+    "allow-get-launch-at-login",
+    "allow-set-launch-at-login"
+  ]
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+target/
+.tools/
+.artifacts/
+vendor/windivert/*.dll
+vendor/windivert/*.sys
+vendor/*.zip
+src-tauri/gen/
+.codebase-memory/
+test-results/
+playwright-report/
+*.log
+*.tsbuildinfo

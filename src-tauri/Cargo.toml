@@ -1,0 +1,23 @@
+[package]
+name = "tairadpi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TairaDPI desktop controller"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+taira-protocol = { path = "../crates/protocol" }
+serde.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+
+[lib]
+name = "tairadpi_lib"
+crate-type = ["rlib"]
