@@ -9,6 +9,17 @@ $hashes = @{
     'WinDivert64.sys' = '8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2'
 }
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
+# Antivirus engines may quarantine the release archive (it bundles sample tools), so
+# reuse the vendored binaries when they still match the pinned hashes and signature.
+$verified = $true
+foreach ($name in $hashes.Keys) {
+    $path = Join-Path $destination $name
+    if (-not (Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hashes[$name]) { $verified = $false }
+}
+if ($verified -and (Get-AuthenticodeSignature -LiteralPath (Join-Path $destination 'WinDivert64.sys')).Status -eq 'Valid') {
+    Write-Host 'WinDivert 2.2.2-A x64 zaten doğrulanmış; arşiv indirilmedi. Sürücü yüklenmedi.'
+    return
+}
 if (-not (Test-Path -LiteralPath $archive)) {
     Invoke-WebRequest -Uri 'https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip' -OutFile $archive
 }

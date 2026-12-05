@@ -2,9 +2,9 @@
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const SERVICE_NAME: &str = "TairaDPI";
-pub const PIPE_NAME: &str = r"\\.\pipe\TairaDPI.v2";
+pub const PIPE_NAME: &str = r"\\.\pipe\TairaDPI.v3";
 pub const MAX_FRAME: usize = 4096;
 // FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE.
 // FILE_READ_ATTRIBUTES is required when registering the pipe with Windows IOCP.
@@ -14,17 +14,19 @@ pub const PIPE_CLIENT_ACCESS: u32 = 0x0010_0083;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Strategy {
+pub enum SplitAt {
+    Record1,
     #[default]
-    SniSplit,
-    TlsRecordSplit,
-    ReverseTlsSplit,
-    ReverseSniSplit,
+    Record2,
+    Sni,
 }
-impl Strategy {
-    pub fn reverse(self) -> bool {
-        matches!(self, Self::ReverseTlsSplit | Self::ReverseSniSplit)
-    }
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitOrder {
+    #[default]
+    Normal,
+    Reverse,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -42,42 +44,130 @@ fn default_fake_ttl() -> u8 {
     3
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct Settings {
-    pub auto_connect: bool,
-    pub strategy: Strategy,
-    #[serde(default)]
-    pub tcp_reassembly: bool,
-    #[serde(default)]
+pub struct Profile {
+    pub split_at: SplitAt,
+    pub order: SplitOrder,
     pub fake_mode: FakeMode,
-    #[serde(default = "default_fake_ttl")]
     pub fake_ttl: u8,
+    pub tcp_reassembly: bool,
 }
-impl Default for Settings {
+impl Default for Profile {
     fn default() -> Self {
         Self {
-            auto_connect: false,
-            strategy: Strategy::default(),
-            tcp_reassembly: false,
+            split_at: SplitAt::default(),
+            order: SplitOrder::default(),
             fake_mode: FakeMode::Off,
             fake_ttl: default_fake_ttl(),
+            tcp_reassembly: false,
         }
     }
 }
-impl Settings {
+impl Profile {
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=32).contains(&self.fake_ttl) {
             return Err("Sahte paket TTL değeri 1–32 arasında olmalıdır.".into());
         }
         Ok(())
     }
-    pub fn same_packet_policy(&self, other: &Self) -> bool {
-        self.strategy == other.strategy
-            && self.tcp_reassembly == other.tcp_reassembly
-            && self.fake_mode == other.fake_mode
-            && self.fake_ttl == other.fake_ttl
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    #[default]
+    Auto,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsProvider {
+    Off,
+    #[default]
+    Cloudflare,
+    Quad9,
+    Google,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Settings {
+    pub auto_connect: bool,
+    #[serde(default)]
+    pub method: Method,
+    #[serde(default)]
+    pub manual: Profile,
+    #[serde(default)]
+    pub dns: DnsProvider,
+}
+impl Settings {
+    pub fn validate(&self) -> Result<(), String> {
+        self.manual.validate()
     }
+}
+
+// Private v2 shape, kept only to migrate stored settings.
+#[derive(Clone, Copy, Deserialize)]
+enum LegacyStrategy {
+    #[serde(rename = "sni_split")]
+    Sni,
+    #[serde(rename = "tls_record_split")]
+    TlsRecord,
+    #[serde(rename = "reverse_tls_split")]
+    ReverseTls,
+    #[serde(rename = "reverse_sni_split")]
+    ReverseSni,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct LegacySettings {
+    auto_connect: bool,
+    strategy: LegacyStrategy,
+    #[serde(default)]
+    tcp_reassembly: bool,
+    #[serde(default)]
+    fake_mode: FakeMode,
+    #[serde(default = "default_fake_ttl")]
+    fake_ttl: u8,
+}
+impl From<LegacySettings> for Settings {
+    fn from(old: LegacySettings) -> Self {
+        let (split_at, order) = match old.strategy {
+            LegacyStrategy::Sni => (SplitAt::Sni, SplitOrder::Normal),
+            LegacyStrategy::TlsRecord => (SplitAt::Record1, SplitOrder::Normal),
+            LegacyStrategy::ReverseTls => (SplitAt::Record2, SplitOrder::Reverse),
+            LegacyStrategy::ReverseSni => (SplitAt::Sni, SplitOrder::Reverse),
+        };
+        Self {
+            auto_connect: old.auto_connect,
+            method: Method::Auto,
+            dns: DnsProvider::Cloudflare,
+            manual: Profile {
+                split_at,
+                order,
+                fake_mode: old.fake_mode,
+                fake_ttl: old.fake_ttl,
+                tcp_reassembly: old.tcp_reassembly,
+            },
+        }
+    }
+}
+
+/// Parses stored settings. The flag is true when the text was a v2 file that got migrated.
+pub fn parse_stored_settings(text: &str) -> Result<(Settings, bool), String> {
+    if let Ok(settings) = serde_json::from_str::<Settings>(text) {
+        settings.validate()?;
+        return Ok((settings, false));
+    }
+    if let Ok(old) = serde_json::from_str::<LegacySettings>(text) {
+        let settings = Settings::from(old);
+        settings.validate()?;
+        return Ok((settings, true));
+    }
+    Err("Hizmet ayarları geçersiz.".into())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -101,27 +191,50 @@ pub struct Request {
     pub command: Command,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsState {
+    #[default]
+    Off,
+    Protected,
+    Fallback,
+    Unprotected,
+    Faulted,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DnsStatus {
+    pub state: DnsState,
+    pub answered: u64,
+    pub fallback: u64,
+    pub passed: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Snapshot {
     pub phase: Phase,
+    pub uptime_seconds: u64,
     pub captured: u64,
     pub split: u64,
-    pub errors: u64,
-    pub fake_sent: u64,
+    pub first_segment: u64,
     pub reassembled: u64,
-    pub reassembly_bypassed: u64,
+    pub fake_sent: u64,
+    pub errors: u64,
     pub pending_flows: u64,
     pub buffered_bytes: u64,
-    pub uptime_seconds: u64,
     pub settings: Settings,
+    pub profile: Profile,
+    pub dns: DnsStatus,
     pub driver_ready: bool,
     pub message: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
+    #[default]
     Stopped,
     Running,
     Faulted,
@@ -261,53 +374,96 @@ pub async fn call(command: Command) -> Result<Response, String> {
 mod tests {
     use super::*;
     #[test]
-    fn old_settings_migrate_with_advanced_modes_off_and_ttl_is_bounded() {
-        let settings: Settings =
-            serde_json::from_str(r#"{"autoConnect":false,"strategy":"sni_split"}"#).unwrap();
-        assert_eq!(settings, Settings::default());
-        for ttl in 0..=255 {
-            let value = Settings {
-                fake_ttl: ttl,
-                ..settings.clone()
-            };
-            assert_eq!(value.validate().is_ok(), (1..=32).contains(&ttl));
-            let json = serde_json::to_vec(&value).unwrap();
-            assert_eq!(serde_json::from_slice::<Settings>(&json).unwrap(), value);
-        }
-        assert!(serde_json::from_str::<Settings>(
-            r#"{"autoConnect":false,"strategy":"sni_split","fakeMode":"arbitrary"}"#
+    fn v2_settings_migrate_to_auto_and_keep_old_profile_as_manual() {
+        let (s, migrated) = parse_stored_settings(
+            r#"{"autoConnect":true,"strategy":"reverse_tls_split","tcpReassembly":true,"fakeMode":"ttl","fakeTtl":32}"#,
         )
-        .is_err());
+        .unwrap();
+        assert!(migrated);
+        assert_eq!(
+            s,
+            Settings {
+                auto_connect: true,
+                method: Method::Auto,
+                dns: DnsProvider::Cloudflare,
+                manual: Profile {
+                    split_at: SplitAt::Record2,
+                    order: SplitOrder::Reverse,
+                    fake_mode: FakeMode::Ttl,
+                    fake_ttl: 32,
+                    tcp_reassembly: true,
+                },
+            }
+        );
+        for (old, at, order) in [
+            ("sni_split", SplitAt::Sni, SplitOrder::Normal),
+            ("tls_record_split", SplitAt::Record1, SplitOrder::Normal),
+            ("reverse_sni_split", SplitAt::Sni, SplitOrder::Reverse),
+        ] {
+            let json = format!(r#"{{"autoConnect":false,"strategy":"{old}"}}"#);
+            let (s, _) = parse_stored_settings(&json).unwrap();
+            assert_eq!((s.manual.split_at, s.manual.order), (at, order));
+            assert_eq!((s.manual.fake_mode, s.manual.fake_ttl), (FakeMode::Off, 3));
+        }
     }
 
     #[test]
-    fn packet_policy_tracks_every_engine_setting_but_not_autostart() {
-        let base = Settings::default();
-        assert!(base.same_packet_policy(&Settings {
-            auto_connect: true,
-            ..base.clone()
-        }));
-        for changed in [
-            Settings {
-                tcp_reassembly: true,
-                ..base.clone()
-            },
-            Settings {
-                fake_mode: FakeMode::Ttl,
-                ..base.clone()
-            },
-            Settings {
-                fake_ttl: 4,
-                ..base.clone()
-            },
-            Settings {
-                strategy: Strategy::TlsRecordSplit,
-                ..base.clone()
-            },
-        ] {
-            assert!(!base.same_packet_policy(&changed));
+    fn v3_defaults_and_bounds() {
+        let (s, migrated) = parse_stored_settings(r#"{"autoConnect":false}"#).unwrap();
+        assert!(!migrated);
+        assert_eq!(s, Settings::default());
+        assert_eq!(s.dns, DnsProvider::Cloudflare);
+        assert_eq!(
+            s.manual,
+            Profile {
+                split_at: SplitAt::Record2,
+                order: SplitOrder::Normal,
+                fake_mode: FakeMode::Off,
+                fake_ttl: 3,
+                tcp_reassembly: false,
+            }
+        );
+        for ttl in [0, 33] {
+            let v3 = format!(
+                r#"{{"autoConnect":false,"manual":{{"splitAt":"record2","order":"normal","fakeMode":"ttl","fakeTtl":{ttl},"tcpReassembly":false}}}}"#
+            );
+            assert!(parse_stored_settings(&v3).is_err());
+            let v2 = format!(r#"{{"autoConnect":false,"strategy":"sni_split","fakeTtl":{ttl}}}"#);
+            assert!(parse_stored_settings(&v2).is_err());
         }
+        assert!(parse_stored_settings(r#"{"autoConnect":false,"dns":"8.8.8.8"}"#).is_err());
+        assert!(parse_stored_settings(r#"{"autoConnect":false,"filter":"udp"}"#).is_err());
     }
+
+    #[test]
+    fn largest_response_fits_one_frame() {
+        let snapshot = Snapshot {
+            uptime_seconds: u64::MAX,
+            captured: u64::MAX,
+            split: u64::MAX,
+            first_segment: u64::MAX,
+            reassembled: u64::MAX,
+            fake_sent: u64::MAX,
+            errors: u64::MAX,
+            pending_flows: u64::MAX,
+            buffered_bytes: u64::MAX,
+            dns: DnsStatus {
+                state: DnsState::Unprotected,
+                answered: u64::MAX,
+                fallback: u64::MAX,
+                passed: u64::MAX,
+            },
+            message: Some("ğ".repeat(400)),
+            ..Snapshot::default()
+        };
+        let response = Response {
+            version: VERSION,
+            snapshot,
+            error: Some("ş".repeat(400)),
+        };
+        assert!(serde_json::to_vec(&response).unwrap().len() <= MAX_FRAME);
+    }
+
     #[tokio::test]
     async fn rejects_oversized_frames_before_allocation() {
         let mut input = &((MAX_FRAME + 1) as u32).to_le_bytes()[..];
@@ -351,18 +507,18 @@ mod tests {
     #[test]
     fn rejects_arbitrary_commands_and_settings() {
         assert!(serde_json::from_str::<Request>(
-            r#"{"version":1,"command":{"type":"shell","value":"cmd"}}"#
+            r#"{"version":3,"command":{"type":"shell","value":"cmd"}}"#
         )
         .is_err());
-        assert!(serde_json::from_str::<Settings>(
-            r#"{"autoConnect":true,"strategy":"sni_split","dllPath":"evil"}"#
-        )
-        .is_err());
+        assert!(
+            serde_json::from_str::<Settings>(r#"{"autoConnect":true,"dllPath":"evil"}"#).is_err()
+        );
         for value in [
-            r#"{"version":1,"version":1,"command":{"type":"status"}}"#,
-            r#"{"version":1,"command":{"type":"start"},"path":"anything"}"#,
-            r#"{"version":1,"command":{"type":"status","value":"anything"}}"#,
-            r#"{"version":1,"command":{"type":"configure","value":{"autoConnect":true,"strategy":"custom"}}}"#,
+            r#"{"version":3,"version":3,"command":{"type":"status"}}"#,
+            r#"{"version":3,"command":{"type":"start"},"path":"anything"}"#,
+            r#"{"version":3,"command":{"type":"status","value":"anything"}}"#,
+            r#"{"version":3,"command":{"type":"configure","value":{"autoConnect":true,"strategy":"sni_split"}}}"#,
+            r#"{"version":3,"command":{"type":"configure","value":{"autoConnect":true,"strategy":"custom"}}}"#,
         ] {
             assert!(
                 serde_json::from_str::<Request>(value).is_err(),

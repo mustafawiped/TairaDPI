@@ -2,7 +2,7 @@
 
 ## Ayrı yetki alanları
 
-React/Tauri arayüzü standart kullanıcı olarak çalışır. Paket motoru Windows hizmetidir; WinDivert sürücüsü için LocalSystem gerekir. Kurulum, hizmet token'ında yalnızca `SeChangeNotifyPrivilege` ve `SeLoadDriverPrivilege` tutar. Bu, LocalSystem hesabını bir sandbox'a dönüştürmez: sürücü ve hizmetin ele geçirilmesi hâlâ sistem yetkisi riski taşır. Arayüz yönetici olarak başlatılmamalıdır.
+React/Tauri arayüzü standart kullanıcı olarak çalışır. WinDivert yönetici yetkisi gerektirir; bu uygulamada paket motorunun hizmeti LocalSystem olarak kurulmuştur. Gerekli ayrıcalık listesi `SeChangeNotifyPrivilege` ve `SeLoadDriverPrivilege` ile sınırlandırılır. Bu, LocalSystem hesabını bir sandbox'a dönüştürmez: sürücü ve hizmetin ele geçirilmesi hâlâ sistem yetkisi riski taşır. Arayüz yönetici olarak başlatılmamalıdır.
 
 Program Files/TairaDPI dizini miras kapalı ACL ile SYSTEM ve Administrators için yazılabilir; Users yalnızca okuyup çalıştırabilir. Kurulum sahibi SID dosyası da aynı korumadadır. Hizmetin SCM erişim listesi SYSTEM/Administrators için tam, kurulum sahibi için yalnızca QUERY_STATUS erişimi verir. Parameters registry anahtarını yalnızca SYSTEM ve Administrators okuyup yazabilir. Sahip, ayarları tipli IPC komutuyla değiştirir.
 
@@ -30,6 +30,27 @@ Kaldırma, korumalı sahip işaretini, tam hizmet komut satırını ve LocalSyst
 
 `cargo test -p taira-protocol -p taira-service --offline`: çerçeve sınırları/kesilme, fazladan alan/komut reddi, SID doğrulama, bloke motor sırasında async deadline, iptal edilen işler, kuyruk sınırı/kapanış önceliği, minimum pipe hakları ve 32 ardışık gerçek Windows pipe istemcisi. Pipe testleri geçici yerel isimlerde çalışır; hizmet kurmaz ve paket yakalamaz. `cargo clippy -p taira-protocol -p taira-service --offline --no-deps -- -D warnings` ve PowerShell AST syntax kontrolü uygulanır.
 
-Gerçek yükseltilmiş kurulum, azaltılmış hizmet token'ıyla WinDivert başlatma, farklı kullanıcı hesabından erişim reddi, yeniden başlatma/autoconnect ve sürücü arızasında SCM kapanışı kontrollü Windows test makinesinde ayrıca doğrulanmalıdır. Bu kontroller geliştirme makinesinin hizmet/başlangıç/ağ durumunu değiştirmemek için çalıştırılmadı.
+Gerçek kurulum ve güncelleme bu bilgisayarda kullanıcı onayıyla yapıldı. Aşağıdaki güncel sonuçlar önceki test planının yerini bu kapsamda alır.
 
 Kaynak: [Microsoft named-pipe access rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights), [WinDivert 2.2 kurulumu ve API](https://reqrypt.org/windivert-doc.html), yerel `sc.exe privs` yardım çıktısı.
+
+## Güncelleme güvenliği ve geri dönüş
+
+`update-service.ps1`, kurulum sahibi işaretini ve SCM komut satırını doğrular. Kurulum klasörünün mirası kapalı olmalı; klasör, hizmet EXE ve sahip işaretinin sahibi SYSTEM/Administrators olmalı. Null DACL veya başka bir kimliğe yazma, silme, izin değiştirme ya da sahiplik alma hakkı veren ACL reddedilir. Bu kontrol yerel yönetici saldırganına karşı koruma iddiası değildir.
+
+Yeni EXE önce korunan kurulum klasöründe `CreateNew` ile hazırlanır. Kaynak dosya yazma/silme paylaşımı olmadan bir kez açılır; aynı açık tanıtıcı üzerinden SHA-256 hesaplanır ve kopyalanır. Hazırlanan dosya diske flush edilir, aynı tanıtıcıdan tekrar doğrulanır. Bu aşama hizmet durdurulmadan tamamlanır. 0 veya 64 MiB üzeri kaynak reddedilir.
+
+Hizmetin gerçekten durduğu doğrulandıktan sonra `File.Replace` ile eski EXE yedeklenir ve hazırlanmış EXE devreye alınır; ACL birleştirme hataları yok sayılmaz. Yeni dosya hash ve ACL kontrolünden sonra hizmet başlatılır. Başlatma/değiştirme başarısızlığında hizmetin durduğu beklenir; eski hash ile eşleşen yedek geri alınır. Yanlış yedekle otomatik başlatma yapılmaz. Eski hedefin kaybolduğu kısmi değiştirme hatası da ele alınır. Başarılı başlatmadan sonra yedek kaldırılır.
+
+Elektrik kesintisi veya işletim sistemi/disk arızasında tam işlemsel dayanıklılık garantisi yoktur. Önceki `.update-stage`/`.update-backup` dosyası varsa sonraki güncelleme bunların üzerine yazmaz; yönetici incelemesi için durur. Script ve yeni EXE henüz imzalı değildir: hash, güvenilir yayıncı kimliği sağlamaz. Yalnızca güvenilen kaynak/paket yönetici olarak çalıştırılmalıdır. Kaynak: [Microsoft File.Replace](https://learn.microsoft.com/en-us/dotnet/api/system.io.file.replace), [ReplaceFileW hata durumları](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew).
+
+## 17 Eylül 2026 canlı sağlamlaştırma kontrolleri
+
+- Hazırlama + ReplaceFile güncellemesi gerçek kurulu hizmette tamamlandı. Ayarlar/sahip korundu; kurulu ve derlenen EXE SHA-256 eşleşti.
+- SCM hesabı LocalSystem, gerekli ayrıcalık listesi `SeChangeNotifyPrivilege/SeLoadDriverPrivilege` olarak okundu. Bu yapılandırma kontrolüdür; tüm çalışma anı token haklarının dökümü değildir.
+- Program Files klasörünün korumalı DACL'si SYSTEM/Administrators tam erişim, Users yalnızca okuma/çalıştırma gösterdi. Normal kullanıcı token'ıyla mevcut EXE'yi yazma için açma denemesi AccessDenied verdi; hiçbir bayt yazılmadı. Parameters DACL'sinde yalnızca SYSTEM/Administrators var.
+- Kurulu hizmete altı bozuk istek gönderildi: sıfır/aşırı büyük uzunluk, yarım kalan gövde, tanınmayan komut, tekrarlanan sürüm alanı, ek DLL yolu alanı. Her biri reddedildi; sonrasında kimliği doğrulanan Status aynı ayarlar/durumu döndürdü. Uyumsuz sürümlü Start isteği motoru başlatmadı. Araç: `cargo run --release -p taira-protocol --example probe_ipc`. Bu araç yetkili yerel kabul testi içindir; dağıtım paketine girmez.
+- `scripts/test-service-update.ps1`: dosya hazırlama, var olan dosyayı ezmeme, eski baytları koruyan değiştirme, yanlış hash reddi, geri dönüş, eksik hedefe geri dönüş, eşzamanlı yazıcı/boş kaynak reddi, null DACL ve güvenilmeyen sahip/hak reddi doğrulandı. Testler yalnızca çalışma alanı küçük dosyalarını ve bellek içi ACL nesnelerini kullanır.
+- Motor tekrar başlatıldı; Cloudflare, Discord, Roblox ve iki API hedefinde iki GET denemesinin tamamı HTTP 200. Motor otomatik açılma tercihi kapalı kaldı.
+
+Farklı kullanıcı hesabı/uzak istemciyle canlı erişim reddi, uyku/uyanma, Windows 11, güç kesintisi, gerçek sürücü arızası ve kötü niyetli paketlerin uzun süreli fuzz testi tamamlanmış değildir. Üçüncü taraf çekirdek sürücüsünün iç kodu bu çalışmanın denetim kapsamı değildir. Yerel tarayıcı önizlemesi son turda araç tarafından engellendi; 0.3 yeni seçeneklerinin piksel kontrolü tamamlanmadı, otomatik arayüz testleri ve üretim derlemesi geçti. Bağımsız güvenlik incelemesi ve EXE imzalama genel dağıtımdan önce gereklidir.

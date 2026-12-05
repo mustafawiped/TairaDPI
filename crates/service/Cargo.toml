@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+taira-dns = { path = "../dns" }
 taira-engine = { path = "../engine" }
 taira-protocol = { path = "../protocol" }
 tokio.workspace = true

@@ -97,7 +97,7 @@ try {
             [Microsoft.Win32.RegistryAclExtensions]::SetAccessControl($settingsKey, $registryAcl)
             $actualAcl = [Microsoft.Win32.RegistryAclExtensions]::GetAccessControl($settingsKey)
             if (-not $actualAcl.AreAccessRulesProtected) { throw 'Registry ACL kalıtımı kapatılamadı.' }
-            $settingsKey.SetValue('Settings', '{"autoConnect":false,"strategy":"sni_split","tcpReassembly":false,"fakeMode":"off","fakeTtl":3}', [Microsoft.Win32.RegistryValueKind]::String)
+            $settingsKey.SetValue('Settings', '{"autoConnect":false,"method":"auto","manual":{"splitAt":"record2","order":"normal","fakeMode":"off","fakeTtl":3,"tcpReassembly":false},"dns":"cloudflare"}', [Microsoft.Win32.RegistryValueKind]::String)
         } finally { if ($settingsKey) { $settingsKey.Dispose() } }
     } finally { $registryBase.Dispose() }
     Start-Service -Name TairaDPI

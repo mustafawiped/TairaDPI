@@ -1,14 +1,18 @@
 use super::*;
 use crate::packet::tests::fixture;
-use taira_protocol::Strategy;
+use taira_protocol::SplitAt;
 
 #[test]
 fn reverse_profiles_send_later_bytes_first_and_preserve_stream() {
     for ipv6 in [false, true] {
-        for strategy in [Strategy::ReverseTlsSplit, Strategy::ReverseSniSplit] {
+        for (split_at, order) in [
+            (SplitAt::Record2, SplitOrder::Reverse),
+            (SplitAt::Sni, SplitOrder::Reverse),
+        ] {
             let original = fixture(ipv6);
-            let mut p = Processor::new(Settings {
-                strategy,
+            let mut p = Processor::new(Profile {
+                split_at,
+                order,
                 ..enabled()
             })
             .unwrap();
@@ -24,13 +28,14 @@ fn reverse_profiles_send_later_bytes_first_and_preserve_stream() {
                     > 0
             );
             assert_eq!(packet::tcp_view(&out[1].0, 7).unwrap().sequence, base);
-            if strategy == Strategy::ReverseTlsSplit {
+            if split_at == SplitAt::Record2 {
                 assert_eq!(packet::tcp_view(&out[1].0, 7).unwrap().payload.len(), 2);
             }
             let len = packet::tcp_view(&original, 7).unwrap().payload.len();
             for split in 1..len {
-                let mut p = Processor::new(Settings {
-                    strategy,
+                let mut p = Processor::new(Profile {
+                    split_at,
+                    order,
                     ..enabled()
                 })
                 .unwrap();
@@ -58,8 +63,9 @@ fn reverse_profiles_send_later_bytes_first_and_preserve_stream() {
 fn checksum_and_sequence_fakes_are_separate_and_budget_counts_packets() {
     for mode in [FakeMode::WrongChecksum, FakeMode::SequenceAndChecksum] {
         let original = fixture(false);
-        let mut p = Processor::new(Settings {
-            strategy: Strategy::ReverseTlsSplit,
+        let mut p = Processor::new(Profile {
+            split_at: SplitAt::Record2,
+            order: SplitOrder::Reverse,
             fake_mode: mode,
             ..enabled()
         })
@@ -81,20 +87,26 @@ fn checksum_and_sequence_fakes_are_separate_and_budget_counts_packets() {
                 seq.wrapping_sub(1 << 30)
             );
         }
-        for port in 11000u16..11100 {
+        for port in 11000u16..11600 {
             let mut bytes = original.clone();
             bytes[20..22].copy_from_slice(&port.to_be_bytes());
             p.process(&mut bytes, 42, 7, 0, &mut |_, _, _| true);
         }
-        assert_eq!(p.counters().fake_sent, 32);
+        let expected = if mode == FakeMode::WrongChecksum {
+            601
+        } else {
+            1024
+        };
+        assert_eq!(p.counters().fake_sent, expected);
     }
 }
 
 #[test]
 fn reverse_send_failure_reinjects_full_original() {
     let original = fixture(false);
-    let mut p = Processor::new(Settings {
-        strategy: Strategy::ReverseTlsSplit,
+    let mut p = Processor::new(Profile {
+        split_at: SplitAt::Record2,
+        order: SplitOrder::Reverse,
         ..enabled()
     })
     .unwrap();
@@ -125,11 +137,32 @@ fn part(packet: &[u8], start: usize, end: usize) -> Vec<u8> {
     bytes[tcp + 13] = 0x18;
     bytes
 }
-fn enabled() -> Settings {
-    Settings {
+fn enabled() -> Profile {
+    Profile {
         tcp_reassembly: true,
-        ..Settings::default()
+        ..Profile::default()
     }
+}
+/// Fixture ClientHello whose record claims 1700 bytes: the first segment of a large hello.
+fn incomplete(ipv6: bool) -> Vec<u8> {
+    let mut packet = fixture(ipv6);
+    let at = if ipv6 { 60 } else { 40 };
+    packet[at + 3..at + 5].copy_from_slice(&1700u16.to_be_bytes());
+    packet[at + 6..at + 9].copy_from_slice(&[0, 0x06, 0xa0]);
+    packet
+}
+fn profile(split_at: SplitAt, order: SplitOrder) -> Profile {
+    Profile {
+        split_at,
+        order,
+        ..Profile::default()
+    }
+}
+fn payload_len(bytes: &[u8]) -> usize {
+    packet::tcp_view(bytes, 7).unwrap().payload.len()
+}
+fn first_segment(ipv6: bool) -> Vec<u8> {
+    part(&incomplete(ipv6), 0, payload_len(&fixture(ipv6)))
 }
 fn collect(
     p: &mut Processor<u32>,
@@ -166,6 +199,119 @@ fn assert_stream(original: &[u8], output: &[(Vec<u8>, u32, bool)]) {
             .map(Some)
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn first_segment_is_split_without_reassembly() {
+    for ipv6 in [false, true] {
+        for (split_at, order, head) in [
+            (SplitAt::Record1, SplitOrder::Normal, 1),
+            (SplitAt::Record2, SplitOrder::Normal, 2),
+            (SplitAt::Record2, SplitOrder::Reverse, 2),
+        ] {
+            let first = first_segment(ipv6);
+            let mut p = Processor::new(profile(split_at, order)).unwrap();
+            let mut out = vec![];
+            assert!(collect(&mut p, &mut first.clone(), 0, &mut out));
+            assert_eq!(out.len(), 2);
+            let (lead, tail) = if order == SplitOrder::Reverse {
+                (&out[1], &out[0])
+            } else {
+                (&out[0], &out[1])
+            };
+            assert_eq!(payload_len(&lead.0), head);
+            assert_eq!(
+                payload_len(&lead.0) + payload_len(&tail.0),
+                payload_len(&first)
+            );
+            assert_stream(&first, &out);
+            assert_eq!((p.counters().split, p.counters().first_segment), (1, 1));
+            assert_eq!(p.pending_flows(), 0);
+        }
+    }
+}
+
+#[test]
+fn first_segment_sequence_wraps() {
+    let mut first = first_segment(false);
+    first[24..28].copy_from_slice(&(u32::MAX - 1).to_be_bytes());
+    let mut p = Processor::new(Profile::default()).unwrap();
+    let mut out = vec![];
+    collect(&mut p, &mut first, 0, &mut out);
+    assert_eq!(packet::tcp_view(&out[1].0, 7).unwrap().sequence, 0);
+}
+
+#[test]
+fn sni_position_inside_first_segment_or_record2() {
+    let whole = first_segment(false);
+    let host = packet::tcp_view(&whole, 7)
+        .unwrap()
+        .payload
+        .windows(11)
+        .position(|w| w == b"example.org")
+        .unwrap();
+    let mut p = Processor::new(profile(SplitAt::Sni, SplitOrder::Normal)).unwrap();
+    let mut out = vec![];
+    collect(&mut p, &mut whole.clone(), 0, &mut out);
+    assert_eq!(payload_len(&out[0].0), host + 5);
+    let cut = part(&incomplete(false), 0, host + 4); // hostname not complete in this segment
+    let mut p = Processor::new(profile(SplitAt::Sni, SplitOrder::Normal)).unwrap();
+    out.clear();
+    collect(&mut p, &mut cut.clone(), 0, &mut out);
+    assert_eq!(payload_len(&out[0].0), 2);
+}
+
+#[test]
+fn reassembly_timeout_releases_through_first_segment() {
+    let first = first_segment(false);
+    let mut p = Processor::new(enabled()).unwrap();
+    let mut out = vec![];
+    assert!(collect(&mut p, &mut first.clone(), 0, &mut out));
+    assert!(out.is_empty());
+    assert!(p.expire(HOLD_TIMEOUT_MS, &mut |b, m, c| {
+        out.push((b.to_vec(), m, c));
+        true
+    }));
+    assert_eq!(out.len(), 2);
+    assert_eq!(payload_len(&out[0].0), 2);
+    assert_eq!(
+        (p.counters().first_segment, p.counters().reassembled),
+        (1, 0)
+    );
+}
+
+#[test]
+fn fake_precedes_first_segment_pieces() {
+    let first = first_segment(false);
+    let mut p = Processor::new(Profile {
+        fake_mode: FakeMode::Ttl,
+        fake_ttl: 32,
+        ..Profile::default()
+    })
+    .unwrap();
+    let mut out = vec![];
+    collect(&mut p, &mut first.clone(), 0, &mut out);
+    assert_eq!(out.len(), 3);
+    assert_eq!(out[0].0[8], 32);
+    assert_stream(&first, &out[1..]);
+}
+
+#[test]
+fn fake_budget_is_1024_packets_per_second() {
+    let original = fixture(false);
+    let mut p = Processor::new(Profile {
+        fake_mode: FakeMode::WrongSequence,
+        ..Profile::default()
+    })
+    .unwrap();
+    let mut out = vec![];
+    for port in 10_000..11_100u16 {
+        let mut bytes = original.clone();
+        bytes[20..22].copy_from_slice(&port.to_be_bytes());
+        collect(&mut p, &mut bytes, 0, &mut out);
+    }
+    assert_eq!(p.counters().fake_sent, 1024);
+    assert_eq!(p.counters().split, 1100);
 }
 
 #[test]
@@ -215,21 +361,19 @@ fn out_of_order_continuations_and_identical_overlap_are_supported() {
 }
 
 #[test]
-fn conflicting_overlap_flushes_unmodified_packets() {
+fn conflicting_overlap_releases_through_first_segment() {
     let original = fixture(false);
     let mut a = part(&original, 0, 20);
     let mut b = part(&original, 10, 30);
     b[40] ^= 1;
-    let expected = vec![a.clone(), b.clone()];
     let mut p = Processor::new(enabled()).unwrap();
     let mut out = vec![];
     collect(&mut p, &mut a, 0, &mut out);
     collect(&mut p, &mut b, 1, &mut out);
-    assert_eq!(
-        out.iter().map(|x| x.0.clone()).collect::<Vec<_>>(),
-        expected
-    );
-    assert_eq!(p.counters().reassembly_bypassed, 1);
+    assert_eq!(out.len(), 3);
+    assert_stream(&a, &out[..2]);
+    assert_eq!(out[2].0, b);
+    assert_eq!(p.counters().first_segment, 1);
     assert_eq!(p.pending_flows(), 0);
 }
 
@@ -281,7 +425,7 @@ fn flow_and_segment_limits_pass_through_without_unbounded_growth() {
 }
 
 #[test]
-fn fin_rst_and_new_syn_flush_held_data_without_modification() {
+fn fin_rst_and_new_syn_release_held_data_through_first_segment() {
     let original = fixture(false);
     for flags in [0x11, 0x14, 0x02] {
         let mut p = Processor::new(enabled()).unwrap();
@@ -291,8 +435,9 @@ fn fin_rst_and_new_syn_flush_held_data_without_modification() {
         let mut control = part(&original, 5, 5);
         control[33] = flags;
         collect(&mut p, &mut control, 1, &mut out);
-        assert_eq!(out[0].0, first);
-        assert_eq!(out[1].0, control);
+        assert_eq!(out.len(), 3);
+        assert_stream(&first, &out[..2]);
+        assert_eq!(out[2].0, control);
         assert_eq!(p.pending_flows(), 0);
     }
 }
@@ -300,7 +445,7 @@ fn fin_rst_and_new_syn_flush_held_data_without_modification() {
 #[test]
 fn fake_is_first_deduplicated_rate_bounded_and_real_ttl_unchanged() {
     let original = fixture(false);
-    let mut p = Processor::new(Settings {
+    let mut p = Processor::new(Profile {
         fake_mode: FakeMode::Ttl,
         fake_ttl: 2,
         ..enabled()
@@ -320,15 +465,15 @@ fn fake_is_first_deduplicated_rate_bounded_and_real_ttl_unchanged() {
         bytes[20..22].copy_from_slice(&(port as u16).to_be_bytes());
         p.process(&mut bytes, 42, 7, 2, &mut |_, _, _| true);
     }
-    assert_eq!(p.counters().fake_sent, 32);
+    assert_eq!(p.counters().fake_sent, 101);
     bytes[20..22].copy_from_slice(&11000u16.to_be_bytes());
     p.process(&mut bytes, 42, 7, 1000, &mut |_, _, _| true);
-    assert_eq!(p.counters().fake_sent, 33);
+    assert_eq!(p.counters().fake_sent, 102);
 }
 
 #[test]
 fn fake_failure_reinjects_original_and_does_not_report_success() {
-    let mut p = Processor::new(Settings {
+    let mut p = Processor::new(Profile {
         fake_mode: FakeMode::WrongSequence,
         ..enabled()
     })
@@ -348,10 +493,11 @@ fn fake_failure_reinjects_original_and_does_not_report_success() {
 fn reassembly_off_does_not_hold_and_interface_scope_isolated() {
     let original = fixture(false);
     let mut bytes = part(&original, 0, 5);
-    let mut p = Processor::new(Settings::default()).unwrap();
+    let mut p = Processor::new(Profile::default()).unwrap();
     let mut out = vec![];
     collect(&mut p, &mut bytes, 0, &mut out);
-    assert_eq!(out[0].0, bytes);
+    assert_eq!(out.len(), 2);
+    assert_stream(&bytes, &out);
     assert_eq!(p.pending_flows(), 0);
     let mut p = Processor::new(enabled()).unwrap();
     p.process(&mut bytes, 42, 7, 0, &mut |_, _, _| true);
@@ -373,12 +519,13 @@ fn retransmissions_do_not_extend_deadline_and_send_failure_drains_all_held_packe
         ));
         assert_eq!(p.wait_ms(now), Some((120 - now) as u32));
     }
-    let mut attempts = 0;
-    assert!(!p.expire(120, &mut |_, _, _| {
-        attempts += 1;
+    let mut attempts = vec![];
+    assert!(!p.expire(120, &mut |bytes, metadata, _| {
+        attempts.push((payload_len(bytes), metadata));
         false
     }));
-    assert_eq!(attempts, 4);
+    // The first copy's leading piece, that copy unchanged, then the 3 retransmits.
+    assert_eq!(attempts, [(2, 0), (5, 0), (5, 40), (5, 80), (5, 119)]);
     assert_eq!(p.buffered_bytes(), 0);
     assert_eq!(p.pending_flows(), 0);
 }
@@ -408,7 +555,6 @@ fn aggregate_and_per_flow_byte_limits_remain_bounded() {
         }
     }
     assert!(forwarded > 0);
-    assert!(p.counters().reassembly_bypassed > 0);
     p.flush(&mut |_, _, _| true);
     assert_eq!(p.buffered_bytes(), 0);
 }
@@ -447,7 +593,7 @@ fn aggregate_budget_is_reached_before_flow_count_limit() {
 
 #[test]
 fn fake_cache_expires_and_is_bounded_without_payload_storage() {
-    let mut p = Processor::new(Settings {
+    let mut p = Processor::new(Profile {
         fake_mode: FakeMode::WrongSequence,
         ..enabled()
     })

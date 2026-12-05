@@ -6,7 +6,7 @@ use std::{
     hint::black_box,
 };
 use taira_engine::packet::{split_into, MAX_PACKET_LEN};
-use taira_protocol::Strategy;
+use taira_protocol::SplitAt;
 
 struct CountingAllocator;
 
@@ -48,7 +48,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 #[test]
 fn complete_hello_processor_with_fake_modes_has_no_per_packet_allocations() {
     use taira_engine::stream::Processor;
-    use taira_protocol::{FakeMode, Settings};
+    use taira_protocol::{FakeMode, Profile};
     for mode in [
         FakeMode::Off,
         FakeMode::WrongSequence,
@@ -56,10 +56,10 @@ fn complete_hello_processor_with_fake_modes_has_no_per_packet_allocations() {
         FakeMode::WrongChecksum,
         FakeMode::SequenceAndChecksum,
     ] {
-        let mut processor = Processor::new(Settings {
+        let mut processor = Processor::new(Profile {
             tcp_reassembly: true,
             fake_mode: mode,
-            ..Settings::default()
+            ..Profile::default()
         })
         .unwrap();
         let mut packet = support::packet(false, 512);
@@ -85,6 +85,47 @@ fn complete_hello_processor_with_fake_modes_has_no_per_packet_allocations() {
 }
 
 #[test]
+fn first_segment_processor_has_no_per_packet_allocations() {
+    use taira_engine::stream::Processor;
+    use taira_protocol::{FakeMode, Profile};
+    for mode in [
+        FakeMode::Off,
+        FakeMode::WrongSequence,
+        FakeMode::Ttl,
+        FakeMode::WrongChecksum,
+        FakeMode::SequenceAndChecksum,
+    ] {
+        let mut processor = Processor::new(Profile {
+            fake_mode: mode,
+            ..Profile::default()
+        })
+        .unwrap();
+        // The record claims 1700 bytes: the first segment of a large ClientHello.
+        let mut packet = support::packet(false, 512);
+        packet[43..45].copy_from_slice(&1700u16.to_be_bytes());
+        ALLOCATIONS.with(|count| count.set(0));
+        ENABLED.with(|enabled| enabled.set(true));
+        let mut success = true;
+        for now in 0..1000u64 {
+            success &= processor.process(
+                black_box(&mut packet),
+                (),
+                0,
+                now * 1000,
+                &mut |bytes, _, _| {
+                    black_box(bytes);
+                    true
+                },
+            );
+        }
+        ENABLED.with(|enabled| enabled.set(false));
+        assert!(success);
+        assert_eq!(processor.counters().first_segment, 1000, "mode {mode:?}");
+        assert_eq!(ALLOCATIONS.with(Cell::get), 0, "mode {mode:?}");
+    }
+}
+
+#[test]
 fn reusable_packet_path_makes_no_heap_allocations() {
     let packets = [support::packet(false, 512), support::packet(true, 1400)];
     let (mut first, mut second) = (
@@ -96,11 +137,11 @@ fn reusable_packet_path_makes_no_heap_allocations() {
     let mut success = true;
     for _ in 0..1000 {
         for packet in &packets {
-            for strategy in [Strategy::SniSplit, Strategy::TlsRecordSplit] {
-                success &= split_into(black_box(packet), strategy, &mut first, &mut second);
+            for split_at in [SplitAt::Sni, SplitAt::Record1] {
+                success &= split_into(black_box(packet), split_at, &mut first, &mut second);
                 success &= !split_into(
                     &packet[..packet.len() - 1],
-                    strategy,
+                    split_at,
                     &mut first,
                     &mut second,
                 );

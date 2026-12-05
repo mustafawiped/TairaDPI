@@ -92,7 +92,7 @@ describe('motion accessibility and idle cost', () => {
         <ConnectionCore phase="stopped" enabled />
       </>,
     );
-    const model = screen.getByRole('button', { name: '3D bağlantı modelinin katmanlarını incele' });
+    const model = screen.getByRole('button', { name: 'Bağlantı görselinin derinliğini değiştir' });
     fireEvent.click(model);
     expect(model.getAttribute('aria-pressed')).toBe('true');
     rerender(

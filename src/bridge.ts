@@ -1,27 +1,36 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
-export type Strategy = 'sni_split' | 'tls_record_split' | 'reverse_tls_split' | 'reverse_sni_split';
+export type Phase = 'stopped' | 'running' | 'faulted';
+export type SplitAt = 'record1' | 'record2' | 'sni';
+export type SplitOrder = 'normal' | 'reverse';
 export type FakeMode =
   'off' | 'wrong_sequence' | 'ttl' | 'wrong_checksum' | 'sequence_and_checksum';
-export type Settings = {
-  autoConnect: boolean;
-  strategy: Strategy;
-  tcpReassembly: boolean;
+export type Profile = {
+  splitAt: SplitAt;
+  order: SplitOrder;
   fakeMode: FakeMode;
   fakeTtl: number;
+  tcpReassembly: boolean;
 };
+export type Method = 'auto' | 'manual';
+export type DnsProvider = 'off' | 'cloudflare' | 'quad9' | 'google';
+export type DnsState = 'off' | 'protected' | 'fallback' | 'unprotected' | 'faulted';
+export type DnsStatus = { state: DnsState; answered: number; fallback: number; passed: number };
+export type Settings = { autoConnect: boolean; method: Method; manual: Profile; dns: DnsProvider };
 export type Snapshot = {
-  phase: 'stopped' | 'running' | 'faulted';
+  phase: Phase;
+  uptimeSeconds: number;
   captured: number;
   split: number;
-  errors: number;
-  fakeSent: number;
+  firstSegment: number;
   reassembled: number;
-  reassemblyBypassed: number;
+  fakeSent: number;
+  errors: number;
   pendingFlows: number;
   bufferedBytes: number;
-  uptimeSeconds: number;
   settings: Settings;
+  profile: Profile;
+  dns: DnsStatus;
   driverReady: boolean;
   message: string | null;
 };

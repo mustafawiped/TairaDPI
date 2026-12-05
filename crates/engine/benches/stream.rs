@@ -3,7 +3,7 @@
 mod support;
 use std::{hint::black_box, time::Instant};
 use taira_engine::stream::Processor;
-use taira_protocol::{FakeMode, Settings};
+use taira_protocol::{FakeMode, Profile};
 
 fn fragment(packet: &[u8], start: usize, end: usize) -> Vec<u8> {
     let tcp = if packet[0] >> 4 == 6 { 40 } else { 20 };
@@ -29,10 +29,10 @@ fn bench(name: &str, ipv6: bool, size: usize, reassemble: bool, fake: FakeMode) 
     } else {
         vec![original]
     };
-    let mut processor = Processor::new(Settings {
+    let mut processor = Processor::new(Profile {
         tcp_reassembly: reassemble,
         fake_mode: fake,
-        ..Settings::default()
+        ..Profile::default()
     })
     .unwrap();
     let mut tick = 0u64;

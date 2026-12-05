@@ -1,6 +1,6 @@
 //! Only byte offsets leave the parser; names are never decoded or logged.
 //! Packet bytes remain transiently in the caller's reusable buffers.
-use taira_protocol::Strategy;
+use taira_protocol::SplitAt;
 
 /// Largest supported ordinary IPv6 packet (40-byte header + u16 payload length).
 pub const MAX_PACKET_LEN: usize = 40 + u16::MAX as usize;
@@ -87,6 +87,12 @@ pub(crate) struct FlowKey {
     ipv6: bool,
     scope: u64,
 }
+impl FlowKey {
+    /// Interface scope the flow was captured on.
+    pub(crate) fn scope(&self) -> u64 {
+        self.scope
+    }
+}
 pub(crate) struct TcpView<'a> {
     pub key: FlowKey,
     pub sequence: u32,
@@ -137,16 +143,40 @@ pub(crate) fn record_target(prefix: &[u8]) -> Result<Option<usize>, ()> {
     Ok(Some(5 + size))
 }
 
-pub(crate) fn split_point(payload: &[u8], strategy: Strategy) -> Option<Option<usize>> {
-    let sni = hello_split_offset(payload)?;
-    Some(match strategy {
-        Strategy::SniSplit | Strategy::ReverseSniSplit => sni,
-        Strategy::TlsRecordSplit => Some(1),
-        Strategy::ReverseTlsSplit => Some(2),
-    })
+/// Split offset in bytes that hold a whole TLS record: one segment or a reassembled
+/// prefix. `None` means the record is not a valid, complete ClientHello.
+pub(crate) fn split_point(payload: &[u8], split_at: SplitAt) -> Option<usize> {
+    let sni = hello_split_offset(payload, true)?;
+    Some(offset_for(split_at, sni))
 }
 
-fn client_hello(payload: &[u8]) -> Option<&[u8]> {
+/// Split offset in the first segment of a ClientHello whose record continues in
+/// later segments, so the rest of the record is never awaited. `None` unless the
+/// payload starts a handshake record that ends past it. `Sni` uses the server name
+/// only when the whole name is in this segment; otherwise it falls back to record2.
+pub(crate) fn first_segment_point(payload: &[u8], split_at: SplitAt) -> Option<usize> {
+    if !matches!(record_target(payload), Ok(Some(end)) if end > payload.len()) {
+        return None;
+    }
+    let sni = match split_at {
+        SplitAt::Sni => hello_split_offset(payload, false).flatten(),
+        SplitAt::Record1 | SplitAt::Record2 => None,
+    };
+    Some(offset_for(split_at, sni)).filter(|point| *point < payload.len())
+}
+
+fn offset_for(split_at: SplitAt, sni: Option<usize>) -> usize {
+    match split_at {
+        SplitAt::Record1 => 1,
+        SplitAt::Record2 => 2,
+        // No server name, or a one-byte name: fall back to record2.
+        SplitAt::Sni => sni.unwrap_or(2),
+    }
+}
+
+/// ClientHello body. A complete body must end inside `payload`. Otherwise `payload`
+/// is the first segment of a longer record and the body is cut where it ends.
+fn client_hello(payload: &[u8], complete: bool) -> Option<&[u8]> {
     if payload.len() < 9
         || payload[0] != 22
         || payload[1] != 3
@@ -160,7 +190,7 @@ fn client_hello(payload: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let record_end = 5 + record_len;
-    if record_end > payload.len() {
+    if complete && record_end > payload.len() {
         return None;
     }
     let hello_len =
@@ -169,14 +199,17 @@ fn client_hello(payload: &[u8]) -> Option<&[u8]> {
     if hello_end > record_end || hello_len < 34 {
         return None;
     }
-    payload.get(9..hello_end)
+    payload.get(9..hello_end.min(payload.len()))
 }
 
-/// Validate the complete ClientHello envelope and optionally return an SNI split offset.
+/// Validate the ClientHello envelope and optionally return an SNI split offset.
 /// The outer Option rejects malformed/unsupported input; the inner one allows no SNI.
-fn hello_split_offset(payload: &[u8]) -> Option<Option<usize>> {
-    let hello = client_hello(payload)?;
-    if hello[0] != 3 || !(1..=3).contains(&hello[1]) {
+/// A partial hello (`complete` false) is scanned only as far as its bytes go: its
+/// extension list may end in a later segment, so the scan stops at the first
+/// extension that has not fully arrived.
+fn hello_split_offset(payload: &[u8], complete: bool) -> Option<Option<usize>> {
+    let hello = client_hello(payload, complete)?;
+    if hello.len() < 2 || hello[0] != 3 || !(1..=3).contains(&hello[1]) {
         return None;
     }
     let mut pos = 34; // legacy_version + random
@@ -205,16 +238,21 @@ fn hello_split_offset(payload: &[u8]) -> Option<Option<usize>> {
     }
     let extensions = be16(hello, pos)?;
     pos += 2;
-    if pos + extensions != hello.len() {
+    if complete && pos + extensions != hello.len() {
         return None;
     }
     let mut found = None;
     let mut seen_sni = false;
     while pos < hello.len() {
+        let ext = be16(hello, pos + 2).and_then(|size| hello.get(pos + 4..pos + 4 + size));
+        let Some(ext) = ext else {
+            if complete {
+                return None;
+            }
+            break; // This extension ends in a later segment.
+        };
         let kind = be16(hello, pos)?;
-        let size = be16(hello, pos + 2)?;
         pos += 4;
-        let ext = hello.get(pos..pos + size)?;
         if kind == 0 {
             if seen_sni || ext.len() < 3 || be16(ext, 0)? + 2 != ext.len() {
                 return None;
@@ -236,7 +274,7 @@ fn hello_split_offset(payload: &[u8]) -> Option<Option<usize>> {
                 at += len;
             }
         }
-        pos += size;
+        pos += ext.len();
     }
     Some(found.and_then(|(start, len)| (len > 1).then_some(start + len / 2)))
 }
@@ -245,7 +283,7 @@ fn hello_split_offset(payload: &[u8]) -> Option<Option<usize>> {
 /// allocation-free operation. Unsupported traffic clears the outputs and returns false.
 pub fn split_into(
     packet: &[u8],
-    strategy: Strategy,
+    split_at: SplitAt,
     first: &mut Vec<u8>,
     second: &mut Vec<u8>,
 ) -> bool {
@@ -255,7 +293,7 @@ pub fn split_into(
         return false;
     };
     let payload = &packet[meta.payload..];
-    let Some(Some(offset)) = split_point(payload, strategy) else {
+    let Some(offset) = split_point(payload, split_at) else {
         return false;
     };
     split_payload_into(packet, offset, first, second)
@@ -412,7 +450,7 @@ fn finish(packet: &mut [u8], meta: Layout) {
 pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
-    use taira_protocol::Strategy;
+    use taira_protocol::SplitAt;
 
     #[test]
     fn fake_has_independent_valid_hello_and_preserves_real_packet() {
@@ -425,7 +463,7 @@ pub(crate) mod tests {
                 assert!(fake_into(&packet, ttl, &mut fake));
                 assert_eq!(packet, original);
                 assert_eq!(&fake[meta.payload..], &fake_hello());
-                assert!(split_point(&fake[meta.payload..], Strategy::SniSplit)
+                assert!(hello_split_offset(&fake[meta.payload..], true)
                     .unwrap()
                     .is_some());
                 assert!(!fake
@@ -496,11 +534,11 @@ pub(crate) mod tests {
     #[test]
     fn reassembly_sequence_flags_and_checksums_match_for_ipv4_and_ipv6() {
         for ipv6 in [false, true] {
-            for strategy in [Strategy::SniSplit, Strategy::TlsRecordSplit] {
+            for split_at in [SplitAt::Sni, SplitAt::Record1] {
                 let packet = fixture(ipv6);
                 let m = layout(&packet).unwrap();
                 let (mut a, mut b) = (Vec::new(), Vec::new());
-                assert!(split_into(&packet, strategy, &mut a, &mut b));
+                assert!(split_into(&packet, split_at, &mut a, &mut b));
                 let payload = [&a[m.payload..], &b[m.payload..]].concat();
                 assert_eq!(payload, packet[m.payload..]);
                 let offset = a.len() - m.payload;
@@ -533,7 +571,7 @@ pub(crate) mod tests {
         for len in 0..packet.len() {
             assert!(!split_into(
                 &packet[..len],
-                Strategy::SniSplit,
+                SplitAt::Sni,
                 &mut Vec::new(),
                 &mut Vec::new()
             ));
@@ -546,7 +584,7 @@ pub(crate) mod tests {
             packet[33] = flags;
             assert!(!split_into(
                 &packet,
-                Strategy::SniSplit,
+                SplitAt::Sni,
                 &mut Vec::new(),
                 &mut Vec::new()
             ));
@@ -555,15 +593,15 @@ pub(crate) mod tests {
         packet[6] = 0x20;
         assert!(!split_into(
             &packet,
-            Strategy::SniSplit,
+            SplitAt::Sni,
             &mut Vec::new(),
             &mut Vec::new()
         ));
     }
     fn assert_unsupported(packet: &[u8]) {
-        for strategy in [Strategy::SniSplit, Strategy::TlsRecordSplit] {
+        for split_at in [SplitAt::Sni, SplitAt::Record1] {
             let (mut a, mut b) = (vec![0xaa], vec![0xbb]);
-            assert!(!split_into(packet, strategy, &mut a, &mut b));
+            assert!(!split_into(packet, split_at, &mut a, &mut b));
             assert!(a.is_empty() && b.is_empty());
         }
     }
@@ -621,14 +659,11 @@ pub(crate) mod tests {
         packet.truncate(90);
         update_fixture_lengths(&mut packet, false);
         let (mut a, mut b) = (Vec::new(), Vec::new());
-        assert!(split_into(
-            &packet,
-            Strategy::TlsRecordSplit,
-            &mut a,
-            &mut b
-        ));
+        assert!(split_into(&packet, SplitAt::Record1, &mut a, &mut b));
         assert_eq!([&a[40..], &b[40..]].concat(), packet[40..]);
-        assert!(!split_into(&packet, Strategy::SniSplit, &mut a, &mut b));
+        // Without a server name, the sni position falls back to record2.
+        assert!(split_into(&packet, SplitAt::Sni, &mut a, &mut b));
+        assert_eq!(a.len() - 40, 2);
     }
 
     #[test]
@@ -657,6 +692,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn split_points_for_complete_and_partial_hellos() {
+        let packet = fixture(false);
+        let complete = &packet[40..];
+        let host = complete
+            .windows(11)
+            .position(|w| w == b"example.org")
+            .unwrap();
+        assert_eq!(split_point(complete, SplitAt::Record1), Some(1));
+        assert_eq!(split_point(complete, SplitAt::Record2), Some(2));
+        assert_eq!(split_point(complete, SplitAt::Sni), Some(host + 5));
+        for split_at in [SplitAt::Record1, SplitAt::Record2, SplitAt::Sni] {
+            assert_eq!(first_segment_point(complete, split_at), None);
+            assert_eq!(first_segment_point(&complete[..2], split_at), None);
+        }
+
+        // The first segment of a record that claims 1700 bytes.
+        let mut first = complete.to_vec();
+        first[3..5].copy_from_slice(&1700u16.to_be_bytes());
+        first[6..9].copy_from_slice(&[0, 0x06, 0xa0]);
+        assert_eq!(split_point(&first, SplitAt::Record2), None);
+        assert_eq!(first_segment_point(&first, SplitAt::Record1), Some(1));
+        assert_eq!(first_segment_point(&first, SplitAt::Record2), Some(2));
+        assert_eq!(first_segment_point(&first, SplitAt::Sni), Some(host + 5));
+        // The hostname continues in the next segment.
+        assert_eq!(
+            first_segment_point(&first[..host + 4], SplitAt::Sni),
+            Some(2)
+        );
+        // A later extension continues in the next segment; the whole hostname is here.
+        first[50..52].copy_from_slice(&1600u16.to_be_bytes());
+        first.extend_from_slice(&[0, 21, 0x06, 0x00, 0, 0]);
+        assert_eq!(first_segment_point(&first, SplitAt::Sni), Some(host + 5));
+    }
+
+    #[test]
     fn checksum_vectorizable_loop_preserves_odd_tail_and_maximum_packet_sums() {
         let bytes: Vec<u8> = (0..MAX_PACKET_LEN)
             .map(|index| (index * 137) as u8)
@@ -674,16 +744,31 @@ pub(crate) mod tests {
         #[test]
         fn arbitrary_input_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..70000)) {
             let (mut a, mut b) = (Vec::new(), Vec::new());
-            split_into(&bytes, Strategy::SniSplit, &mut a, &mut b);
-            split_into(&bytes, Strategy::TlsRecordSplit, &mut a, &mut b);
+            split_into(&bytes, SplitAt::Sni, &mut a, &mut b);
+            split_into(&bytes, SplitAt::Record1, &mut a, &mut b);
         }
         #[test]
         fn malformed_hello_lengths_never_escape_bounds(index in 40usize..115, byte in any::<u8>()) {
             let mut packet = fixture(false);
             if index < packet.len() { packet[index] = byte; }
             let (mut a, mut b) = (Vec::new(), Vec::new());
-            if split_into(&packet, Strategy::SniSplit, &mut a, &mut b) {
+            if split_into(&packet, SplitAt::Sni, &mut a, &mut b) {
                 prop_assert_eq!([&a[40..], &b[40..]].concat(), &packet[40..]);
+            }
+        }
+        #[test]
+        fn first_segment_points_stay_inside_the_segment(
+            len in 0usize..73,
+            index in 0usize..72,
+            byte in any::<u8>(),
+        ) {
+            let mut payload = fixture(false)[40..].to_vec();
+            payload[3..5].copy_from_slice(&1700u16.to_be_bytes());
+            payload[index] = byte;
+            for split_at in [SplitAt::Record1, SplitAt::Record2, SplitAt::Sni] {
+                if let Some(point) = first_segment_point(&payload[..len], split_at) {
+                    prop_assert!(point > 0 && point < len);
+                }
             }
         }
     }

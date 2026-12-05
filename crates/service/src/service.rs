@@ -1,7 +1,7 @@
 use std::{ffi::OsString, os::windows::ffi::OsStrExt, time::Duration};
 use taira_protocol::{
-    read_frame, write_frame, Command, Request, Settings, MAX_FRAME, PIPE_CLIENT_ACCESS, PIPE_NAME,
-    SERVICE_NAME, VERSION,
+    parse_stored_settings, read_frame, write_frame, Command, Request, Settings, MAX_FRAME,
+    PIPE_CLIENT_ACCESS, PIPE_NAME, SERVICE_NAME, VERSION,
 };
 use tokio::io::AsyncReadExt;
 use tokio::{
@@ -137,9 +137,11 @@ fn read_settings() -> Result<Settings, String> {
     if value.len() > MAX_FRAME {
         return Err("Hizmet ayarları boyut sınırını aşıyor.".into());
     }
-    let settings: Settings =
-        serde_json::from_str(&value).map_err(|_| "Hizmet ayarları geçersiz.")?;
-    settings.validate()?;
+    let (settings, migrated) = parse_stored_settings(&value)?;
+    if migrated {
+        // Best effort: a failed write-back leaves the v2 value to be migrated again next time.
+        let _ = save_settings(&settings);
+    }
     Ok(settings)
 }
 
@@ -296,6 +298,23 @@ async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_writes_v3_default_settings() {
+        let script = include_str!("../../../scripts/install-service.ps1");
+        let json = script
+            .split("SetValue('Settings', '")
+            .nth(1)
+            .unwrap()
+            .split('\'')
+            .next()
+            .unwrap();
+        assert_eq!(
+            taira_protocol::parse_stored_settings(json).unwrap(),
+            (Settings::default(), false)
+        );
+    }
+
     #[test]
     fn sid_cannot_inject_an_acl() {
         assert!(valid_sid("S-1-5-21-111-222-333-1001"));

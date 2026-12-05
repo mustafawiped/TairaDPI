@@ -1,0 +1,23 @@
+[package]
+name = "taira-dns"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+taira-protocol = { path = "../protocol" }
+tokio.workspace = true
+bytes = "1"
+http = "1"
+h2 = "=0.4.21"
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "=1.0.12"
+
+[target.'cfg(windows)'.dependencies]
+taira-engine = { path = "../engine" }
+libloading = "0.8"
+windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -11,7 +11,7 @@ async fn main() {
 
 #[cfg(windows)]
 async fn execute() -> Result<(), String> {
-    use taira_protocol::{call, Command, FakeMode, Strategy};
+    use taira_protocol::{call, Command, DnsProvider, FakeMode, Method, SplitAt, SplitOrder};
     let args: Vec<_> = std::env::args().skip(1).collect();
     let command = match args.as_slice() {
         [verb] if verb == "status" => Command::Status,
@@ -19,21 +19,21 @@ async fn execute() -> Result<(), String> {
         [verb] if verb == "stop" => Command::Stop,
         [verb, profile] if verb == "profile" => {
             let (strategy, reassembly, mode) = match profile.as_str() {
-                "sni" => (Strategy::SniSplit, false, FakeMode::Off),
-                "record" => (Strategy::TlsRecordSplit, false, FakeMode::Off),
-                "reassembly" => (Strategy::SniSplit, true, FakeMode::Off),
-                "wrong-sequence" => (Strategy::SniSplit, true, FakeMode::WrongSequence),
-                "ttl" => (Strategy::SniSplit, true, FakeMode::Ttl),
-                "reverse" => (Strategy::ReverseTlsSplit, false, FakeMode::Off),
-                "reverse-sni" => (Strategy::ReverseSniSplit, false, FakeMode::Off),
-                "reverse-seq" => (Strategy::ReverseTlsSplit, false, FakeMode::WrongSequence),
-                "reverse-checksum" => (Strategy::ReverseTlsSplit, false, FakeMode::WrongChecksum),
+                "sni" => ((SplitAt::Sni, SplitOrder::Normal), false, FakeMode::Off),
+                "record" => ((SplitAt::Record1, SplitOrder::Normal), false, FakeMode::Off),
+                "reassembly" => ((SplitAt::Sni, SplitOrder::Normal), true, FakeMode::Off),
+                "wrong-sequence" => ((SplitAt::Sni, SplitOrder::Normal), true, FakeMode::WrongSequence),
+                "ttl" => ((SplitAt::Sni, SplitOrder::Normal), true, FakeMode::Ttl),
+                "reverse" => ((SplitAt::Record2, SplitOrder::Reverse), false, FakeMode::Off),
+                "reverse-sni" => ((SplitAt::Sni, SplitOrder::Reverse), false, FakeMode::Off),
+                "reverse-seq" => ((SplitAt::Record2, SplitOrder::Reverse), false, FakeMode::WrongSequence),
+                "reverse-checksum" => ((SplitAt::Record2, SplitOrder::Reverse), false, FakeMode::WrongChecksum),
                 "reverse-combined" => (
-                    Strategy::ReverseTlsSplit,
+                    (SplitAt::Record2, SplitOrder::Reverse),
                     false,
                     FakeMode::SequenceAndChecksum,
                 ),
-                "reverse-ttl" => (Strategy::ReverseTlsSplit, false, FakeMode::Ttl),
+                "reverse-ttl" => ((SplitAt::Record2, SplitOrder::Reverse), false, FakeMode::Ttl),
                 _ => return Err("Profile: sni | record | reassembly | wrong-sequence | ttl | reverse | reverse-sni | reverse-seq | reverse-checksum | reverse-combined | reverse-ttl".into()),
             };
             let response = call(Command::Status).await?;
@@ -41,12 +41,44 @@ async fn execute() -> Result<(), String> {
                 return Err(error);
             }
             let mut settings = response.snapshot.settings;
-            settings.strategy = strategy;
-            settings.tcp_reassembly = reassembly;
-            settings.fake_mode = mode;
+            settings.method = Method::Manual;
+            settings.manual.split_at = strategy.0;
+            settings.manual.order = strategy.1;
+            settings.manual.tcp_reassembly = reassembly;
+            settings.manual.fake_mode = mode;
             Command::Configure(settings)
         }
-        _ => return Err("Usage: control status | start | stop | profile <name>".into()),
+        [verb] if verb == "auto" => {
+            let response = call(Command::Status).await?;
+            if let Some(error) = response.error {
+                return Err(error);
+            }
+            let mut settings = response.snapshot.settings;
+            settings.method = Method::Auto;
+            Command::Configure(settings)
+        }
+        [verb, provider] if verb == "dns" => {
+            let provider = match provider.as_str() {
+                "off" => DnsProvider::Off,
+                "cloudflare" => DnsProvider::Cloudflare,
+                "quad9" => DnsProvider::Quad9,
+                "google" => DnsProvider::Google,
+                _ => return Err("DNS: off | cloudflare | quad9 | google".into()),
+            };
+            let response = call(Command::Status).await?;
+            if let Some(error) = response.error {
+                return Err(error);
+            }
+            let mut settings = response.snapshot.settings;
+            settings.dns = provider;
+            Command::Configure(settings)
+        }
+        _ => {
+            return Err(
+                "Usage: control status | start | stop | auto | dns <off|cloudflare|quad9|google> | profile <name>"
+                    .into(),
+            )
+        }
     };
     let response = call(command).await?;
     println!(

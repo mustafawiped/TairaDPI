@@ -2,7 +2,7 @@
 //! never oversized replacement packets. This is not a general TCP endpoint.
 use crate::packet::{self, FlowKey, MAX_TLS_RECORD};
 use std::collections::{HashMap, VecDeque};
-use taira_protocol::{FakeMode, Settings};
+use taira_protocol::{FakeMode, Profile, SplitOrder};
 use zeroize::{Zeroize, Zeroizing};
 #[cfg(test)]
 #[path = "stream_tests.rs"]
@@ -15,14 +15,15 @@ pub const MAX_BUFFERED_BYTES: usize = 2 * 1024 * 1024;
 pub const HOLD_TIMEOUT_MS: u64 = 120;
 const RECENT_FAKES: usize = 256;
 const FAKE_MEMORY_MS: u64 = 5000;
-const FAKES_PER_SECOND: u32 = 32;
+const FAKES_PER_SECOND: u32 = 1024;
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Counters {
     pub split: u64,
-    pub fake_sent: u64,
+    /// Splits made in a ClientHello's first segment before its record was complete.
+    pub first_segment: u64,
     pub reassembled: u64,
-    pub reassembly_bypassed: u64,
+    pub fake_sent: u64,
 }
 struct Held<M> {
     bytes: Zeroizing<Vec<u8>>,
@@ -37,7 +38,7 @@ struct Flow<M> {
 }
 
 pub struct Processor<M: Copy> {
-    settings: Settings,
+    profile: Profile,
     flows: HashMap<FlowKey, Flow<M>>,
     buffered: usize,
     next_deadline: Option<u64>,
@@ -53,20 +54,16 @@ pub struct Processor<M: Copy> {
 }
 
 impl<M: Copy> Processor<M> {
-    pub fn new(settings: Settings) -> Result<Self, String> {
-        settings.validate()?;
-        let capacity = if settings.tcp_reassembly {
-            MAX_FLOWS
-        } else {
-            0
-        };
-        let fake_capacity = if settings.fake_mode != FakeMode::Off {
+    pub fn new(profile: Profile) -> Result<Self, String> {
+        profile.validate()?;
+        let capacity = if profile.tcp_reassembly { MAX_FLOWS } else { 0 };
+        let fake_capacity = if profile.fake_mode != FakeMode::Off {
             RECENT_FAKES
         } else {
             0
         };
         Ok(Self {
-            settings,
+            profile,
             flows: HashMap::with_capacity(capacity),
             buffered: 0,
             next_deadline: None,
@@ -114,13 +111,30 @@ impl<M: Copy> Processor<M> {
         );
         self.flows.insert(key, flow);
     }
-    fn bypass(&mut self, flow: Flow<M>, send: &mut impl FnMut(&mut [u8], M, bool) -> bool) -> bool {
-        self.counters.reassembly_bypassed += 1;
-        let mut success = true;
-        for mut held in flow.packets {
-            success &= send(&mut held.bytes, held.metadata, false);
-        }
-        success
+    /// Releases a held flow without its complete record. The first segment (always
+    /// at offset 0) takes the first-segment path; the other packets follow unchanged
+    /// in arrival order, retransmitted copies included. Every packet is attempted,
+    /// even after a failed send. `now` is None while flushing, so no fake is sent.
+    fn release(
+        &mut self,
+        key: FlowKey,
+        mut flow: Flow<M>,
+        now: Option<u64>,
+        send: &mut impl FnMut(&mut [u8], M, bool) -> bool,
+    ) -> bool {
+        let (head, rest) = flow
+            .packets
+            .split_first_mut()
+            .expect("a held flow keeps its first segment");
+        let released = self.emit_first_segment(
+            &mut head.bytes,
+            head.metadata,
+            key,
+            flow.sequence,
+            now,
+            send,
+        );
+        send_unchanged(rest, send) && released
     }
     pub fn expire(&mut self, now: u64, send: &mut impl FnMut(&mut [u8], M, bool) -> bool) -> bool {
         if self.next_deadline.is_none_or(|deadline| deadline > now) {
@@ -135,7 +149,7 @@ impl<M: Copy> Processor<M> {
         let mut success = true;
         while let Some(key) = self.expired.pop() {
             if let Some(flow) = self.take(&key) {
-                success &= self.bypass(flow, send);
+                success &= self.release(key, flow, Some(now), send);
             }
         }
         success
@@ -147,7 +161,7 @@ impl<M: Copy> Processor<M> {
         let mut success = true;
         while let Some(key) = self.expired.pop() {
             if let Some(flow) = self.take(&key) {
-                success &= self.bypass(flow, send);
+                success &= self.release(key, flow, None, send);
             }
         }
         success
@@ -174,12 +188,12 @@ impl<M: Copy> Processor<M> {
         let (key, sequence, flags) = (view.key, view.sequence, view.flags);
         if let Some(mut flow) = self.take(&key) {
             if flags & (0x02 | 0x04 | 0x20) != 0 || flags & 0x10 == 0 {
-                let result = self.bypass(flow, send);
+                let result = self.release(key, flow, Some(now), send);
                 return send(packet, metadata, false) && result;
             }
             if view.payload.is_empty() {
                 if flags & 1 != 0 {
-                    let result = self.bypass(flow, send);
+                    let result = self.release(key, flow, Some(now), send);
                     return send(packet, metadata, false) && result;
                 }
                 self.hold(key, flow);
@@ -187,7 +201,7 @@ impl<M: Copy> Processor<M> {
             }
             let offset = sequence.wrapping_sub(flow.sequence) as usize;
             if !self.can_append(&flow, packet, offset, scope) {
-                let result = self.bypass(flow, send);
+                let result = self.release(key, flow, Some(now), send);
                 return send(packet, metadata, false) && result;
             }
             flow.bytes += packet.len();
@@ -206,25 +220,22 @@ impl<M: Copy> Processor<M> {
             Err(()) => return send(packet, metadata, false),
         };
         if target.is_some_and(|end| end <= view.payload.len()) {
-            let Some(point) = packet::split_point(view.payload, self.settings.strategy) else {
+            let Some(point) = packet::split_point(view.payload, self.profile.split_at) else {
                 return send(packet, metadata, false);
             };
             if !self.emit_fake(packet, metadata, key, sequence, now, send) {
                 let _ = send(packet, metadata, false);
                 return false;
             }
-            return self.emit_real(packet, metadata, point, send);
+            return self.emit_real(packet, metadata, Some(point), send);
         }
-        if !self.settings.tcp_reassembly
+        if !self.profile.tcp_reassembly
             || flags & 1 != 0
             || self.flows.len() >= MAX_FLOWS
             || packet.len() > MAX_FLOW_BYTES
             || self.buffered + packet.len() > MAX_BUFFERED_BYTES
         {
-            if self.settings.tcp_reassembly {
-                self.counters.reassembly_bypassed += 1;
-            }
-            return send(packet, metadata, false);
+            return self.emit_first_segment(packet, metadata, key, sequence, Some(now), send);
         }
         let mut flow = Flow {
             sequence,
@@ -305,21 +316,22 @@ impl<M: Copy> Processor<M> {
             .ok()
             .and_then(|t| *t)
             .filter(|end| *end <= contiguous)
-            .map(|_| packet::split_point(&self.scratch[..contiguous], self.settings.strategy));
+            .map(|_| packet::split_point(&self.scratch[..contiguous], self.profile.split_at));
         self.scratch[..contiguous].zeroize();
         let target = match target {
-            Err(()) => return self.bypass(flow, send),
+            Err(()) => return self.release(key, flow, Some(now), send),
             Ok(target) => target,
         };
         if target.is_none_or(|end| end > contiguous) {
             if flags & 1 != 0 {
-                return self.bypass(flow, send);
+                return self.release(key, flow, Some(now), send);
             }
             self.hold(key, flow);
             return true;
         }
+        // A complete record that is not a valid ClientHello passes unchanged.
         let Some(Some(point)) = point else {
-            return self.bypass(flow, send);
+            return send_unchanged(&mut flow.packets, send);
         };
         let mut success = self.emit_fake(
             &flow.packets[0].bytes,
@@ -332,7 +344,7 @@ impl<M: Copy> Processor<M> {
         // Reverse profiles send later sequence ranges first, even if the input
         // arrived out of order. No combined oversized IP packet is generated.
         for index in 0..flow.packets.len() {
-            let index = if self.settings.strategy.reverse() {
+            let index = if self.profile.order == SplitOrder::Reverse {
                 order[order.len() - 1 - index]
             } else {
                 index
@@ -343,7 +355,7 @@ impl<M: Copy> Processor<M> {
                     .expect("held TCP")
                     .payload
                     .len();
-                let local = point
+                let local = Some(point)
                     .filter(|p| *p > held.offset && *p < held.offset + length)
                     .map(|p| p - held.offset);
                 success = self.emit_real(&mut held.bytes, held.metadata, local, send);
@@ -356,6 +368,36 @@ impl<M: Copy> Processor<M> {
         }
         success
     }
+    /// First-segment path: splits the first segment of a ClientHello whose record
+    /// continues in later segments, without waiting for the rest. `now` is None
+    /// while flushing, so no fake is sent.
+    fn emit_first_segment(
+        &mut self,
+        bytes: &mut [u8],
+        metadata: M,
+        key: FlowKey,
+        sequence: u32,
+        now: Option<u64>,
+        send: &mut impl FnMut(&mut [u8], M, bool) -> bool,
+    ) -> bool {
+        let payload = packet::tcp_view(bytes, key.scope())
+            .expect("validated TCP")
+            .payload;
+        let Some(point) = packet::first_segment_point(payload, self.profile.split_at) else {
+            return send(bytes, metadata, false);
+        };
+        if let Some(now) = now {
+            if !self.emit_fake(bytes, metadata, key, sequence, now, send) {
+                let _ = send(bytes, metadata, false);
+                return false;
+            }
+        }
+        // emit_real counts a successful split; count it as a first-segment split too.
+        let split = self.counters.split;
+        let success = self.emit_real(bytes, metadata, Some(point), send);
+        self.counters.first_segment += self.counters.split - split;
+        success
+    }
     fn emit_real(
         &mut self,
         bytes: &mut [u8],
@@ -366,7 +408,7 @@ impl<M: Copy> Processor<M> {
         if point.is_some_and(|offset| {
             packet::split_payload_into(bytes, offset, &mut self.first, &mut self.second)
         }) {
-            let (leading, trailing) = if self.settings.strategy.reverse() {
+            let (leading, trailing) = if self.profile.order == SplitOrder::Reverse {
                 (&mut self.second, &mut self.first)
             } else {
                 (&mut self.first, &mut self.second)
@@ -390,7 +432,7 @@ impl<M: Copy> Processor<M> {
         now: u64,
         send: &mut impl FnMut(&mut [u8], M, bool) -> bool,
     ) -> bool {
-        if self.settings.fake_mode == FakeMode::Off {
+        if self.profile.fake_mode == FakeMode::Off {
             return true;
         }
         while self
@@ -411,7 +453,7 @@ impl<M: Copy> Processor<M> {
             self.fake_window = now;
             self.fake_count = 0;
         }
-        let count = if self.settings.fake_mode == FakeMode::SequenceAndChecksum {
+        let count = if self.profile.fake_mode == FakeMode::SequenceAndChecksum {
             2
         } else {
             1
@@ -419,10 +461,10 @@ impl<M: Copy> Processor<M> {
         if self.fake_count + count > FAKES_PER_SECOND {
             return true;
         }
-        let ttl = (self.settings.fake_mode == FakeMode::Ttl).then_some(self.settings.fake_ttl);
+        let ttl = (self.profile.fake_mode == FakeMode::Ttl).then_some(self.profile.fake_ttl);
         for index in 0..count {
-            let checksum = self.settings.fake_mode == FakeMode::WrongChecksum
-                || (self.settings.fake_mode == FakeMode::SequenceAndChecksum && index == 0);
+            let checksum = self.profile.fake_mode == FakeMode::WrongChecksum
+                || (self.profile.fake_mode == FakeMode::SequenceAndChecksum && index == 0);
             let built = if checksum {
                 packet::checksum_fake_into(bytes, &mut self.fake)
             } else {
@@ -444,4 +486,17 @@ impl<M: Copy> Processor<M> {
             .push_back((key, sequence, now.saturating_add(FAKE_MEMORY_MS)));
         true
     }
+}
+
+/// Sends held packets unchanged in arrival order. Every packet is attempted, even
+/// after a failed send.
+fn send_unchanged<M: Copy>(
+    packets: &mut [Held<M>],
+    send: &mut impl FnMut(&mut [u8], M, bool) -> bool,
+) -> bool {
+    let mut success = true;
+    for held in packets {
+        success &= send(&mut held.bytes, held.metadata, false);
+    }
+    success
 }

@@ -12,3 +12,6 @@ test-results/
 playwright-report/
 *.log
 *.tsbuildinfo
+graphify-out/
+.claude/
+.superpowers/

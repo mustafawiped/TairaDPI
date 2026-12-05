@@ -7,7 +7,7 @@ Sıfırdan yazılan bir DPI bypass uygulaması. GoodbyeDPI referans alınarak ge
 ## Bu sürüm
 
 - Türkçe masaüstü arayüzü: bağlantı, ayarlar, etkinlik, gizlilik, kurulum rehberi. Ayrı bir web sitesi yoktur.
-- Etkileşimli CSS 3D motor modeli ve 320 ms sayfa geçişleri. Sürekli animasyon, WebGL döngüsü veya animasyon kütüphanesi yoktur; Windows hareketleri azalt tercihi ve oturumluk hareket anahtarı desteklenir.
+- Saf siyah zemin, üst gezinme ve yerel Inter yazı tipiyle masaüstü arayüzü. Etkileşimli CSS 3D parçacık görseli ve 320 ms sayfa geçişleri. Sürekli animasyon, WebGL döngüsü veya animasyon kütüphanesi yoktur; Windows hareketleri azalt tercihi ve oturumluk hareket anahtarı desteklenir. [Tasarım notları](docs/INTERFACE-DESIGN.md).
 - Gerçek Windows hizmetinden durum, bölünen/işlenen paket sayısı, hata sayısı ve çalışma süresi.
 - Başlat/durdur ve dört TCP bölme profili: SNI içi, TLS kayıt başlığı ve iki ters sıralı seçenek.
 - İsteğe bağlı, sınırlandırılmış ilk TLS kaydı TCP yeniden birleştirmesi; sahte ClientHello ve elle seçilen TTL / IPv6 Hop Limit. Yeni seçenekler varsayılan kapalıdır.
@@ -27,7 +27,7 @@ Sıfırdan yazılan bir DPI bypass uygulaması. GoodbyeDPI referans alınarak ge
 
 ## Çalıştırma
 
-Gereksinimler: Windows 10/11 x64, WebView2 Runtime, Node.js 22.12+, Rust MSVC stable, Visual Studio C++ Build Tools ve Windows SDK, PowerShell 7 (`pwsh`). Bu çalışma alanında taşınabilir Rust araçları varsa `scripts/toolchain.ps1` onları bulur; sistem PATH ayarını değiştirmez.
+Gereksinimler: Windows 10/11 x64, WebView2 Runtime, Node.js 22.12+, Rust MSVC stable, Visual Studio C++ Build Tools ve Windows SDK, PowerShell 7.2+ (`pwsh`). Bu çalışma alanında taşınabilir Rust araçları varsa `scripts/toolchain.ps1` onları bulur; sistem PATH ayarını değiştirmez.
 
 Proje dizininde normal kullanıcı PowerShell:
 

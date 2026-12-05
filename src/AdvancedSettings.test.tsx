@@ -1,49 +1,51 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AdvancedSettings } from './AdvancedSettings';
-import type { Settings } from './bridge';
+import type { Profile } from './bridge';
 
-const settings: Settings = {
-  autoConnect: true,
-  strategy: 'sni_split',
-  tcpReassembly: false,
+const profile: Profile = {
+  splitAt: 'record2',
+  order: 'normal',
   fakeMode: 'off',
   fakeTtl: 3,
+  tcpReassembly: false,
 };
 
 describe('advanced engine settings', () => {
   it('selects independent checksum and combined modes without changing other settings', () => {
     const onChange = vi.fn();
-    render(<AdvancedSettings settings={settings} disabled={false} onChange={onChange} />);
+    render(<AdvancedSettings profile={profile} disabled={false} onChange={onChange} />);
     fireEvent.click(screen.getByRole('radio', { name: /Sahte paket · hatalı checksum/ }));
-    expect(onChange).toHaveBeenLastCalledWith({ ...settings, fakeMode: 'wrong_checksum' });
+    expect(onChange).toHaveBeenLastCalledWith({ ...profile, fakeMode: 'wrong_checksum' });
     fireEvent.click(screen.getByRole('radio', { name: /Sahte paket · iki yöntem/ }));
-    expect(onChange).toHaveBeenLastCalledWith({ ...settings, fakeMode: 'sequence_and_checksum' });
+    expect(onChange).toHaveBeenLastCalledWith({ ...profile, fakeMode: 'sequence_and_checksum' });
   });
-  it.each([null, settings])('locks controls while unavailable or running (%s)', (value) => {
+  it.each([null, profile])('locks controls while unavailable or not manual (%s)', (value) => {
     const onChange = vi.fn();
-    const { container } = render(
-      <AdvancedSettings settings={value} disabled onChange={onChange} />,
-    );
+    const { container } = render(<AdvancedSettings profile={value} disabled onChange={onChange} />);
     for (const control of container.querySelectorAll('input, select'))
       expect(control.matches(':disabled')).toBe(true);
     fireEvent.click(screen.getByRole('switch'));
     expect(onChange).not.toHaveBeenCalled();
   });
-  it('updates reassembly and fake mode without losing other settings', () => {
+  it('updates split position, order, reassembly and fake mode without losing other settings', () => {
     const onChange = vi.fn();
-    render(<AdvancedSettings settings={settings} disabled={false} onChange={onChange} />);
+    render(<AdvancedSettings profile={profile} disabled={false} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('radio', { name: /TLS başlığı · 1 bayt/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...profile, splitAt: 'record1' });
+    fireEvent.click(screen.getByRole('radio', { name: /Ters sıra/ }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...profile, order: 'reverse' });
     fireEvent.click(screen.getByRole('switch'));
-    expect(onChange).toHaveBeenLastCalledWith({ ...settings, tcpReassembly: true });
+    expect(onChange).toHaveBeenLastCalledWith({ ...profile, tcpReassembly: true });
     fireEvent.click(screen.getByRole('radio', { name: /TTL fooling/ }));
-    expect(onChange).toHaveBeenLastCalledWith({ ...settings, fakeMode: 'ttl' });
+    expect(onChange).toHaveBeenLastCalledWith({ ...profile, fakeMode: 'ttl' });
     expect((screen.getByRole('combobox') as HTMLSelectElement).disabled).toBe(true);
   });
   it('exposes the bounded TTL range only in TTL mode', () => {
     const onChange = vi.fn();
     render(
       <AdvancedSettings
-        settings={{ ...settings, fakeMode: 'ttl' }}
+        profile={{ ...profile, fakeMode: 'ttl' }}
         disabled={false}
         onChange={onChange}
       />,
@@ -54,6 +56,6 @@ describe('advanced engine settings', () => {
       Array.from({ length: 32 }, (_, i) => i + 1),
     );
     fireEvent.change(ttl, { target: { value: '32' } });
-    expect(onChange).toHaveBeenLastCalledWith({ ...settings, fakeMode: 'ttl', fakeTtl: 32 });
+    expect(onChange).toHaveBeenLastCalledWith({ ...profile, fakeMode: 'ttl', fakeTtl: 32 });
   });
 });

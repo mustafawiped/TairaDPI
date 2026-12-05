@@ -49,10 +49,14 @@ export function Icon({ name, size = 20 }: { name: Kind; size?: number }) {
 }
 export function Mark({ className = '' }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 64 64" fill="none" aria-hidden="true">
-      <rect width="64" height="64" rx="16" fill="currentColor" />
-      <path d="M15 19h34v8H36v24h-8V27H15z" fill="#f7f8f2" />
-      <path d="M43 35h6v16h-6z" fill="#b6d1a9" />
-    </svg>
+    <img
+      className={className}
+      src="/mark.svg"
+      width="64"
+      height="64"
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+    />
   );
 }

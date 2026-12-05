@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { desktop, duration, type Strategy } from './bridge';
+import { desktop, duration } from './bridge';
 import { Icon, Mark } from './Icons';
 import { useEngine, type Entry } from './useEngine';
 import { ConnectionCore, SpatialPage, useMotion } from './Motion';
 import { AdvancedSettings } from './AdvancedSettings';
+import { ConnectionSettings } from './ConnectionSettings';
+import { dnsLine, profileLabel } from './status';
 
 type Page = 'overview' | 'settings' | 'activity' | 'privacy';
 const navigation = [
@@ -12,22 +14,6 @@ const navigation = [
   { id: 'activity', label: 'Etkinlik', icon: 'activity' },
   { id: 'privacy', label: 'Gizlilik', icon: 'shield' },
 ] as const;
-const profileNames: Record<Strategy, string> = {
-  sni_split: 'SNI bölme',
-  tls_record_split: 'TLS başlığını bölme',
-  reverse_tls_split: 'Ters sıra · 2 bayt',
-  reverse_sni_split: 'Ters sıra · SNI',
-};
-const profileDescriptions: Record<Strategy, string> = {
-  sni_split: 'TLS ClientHello içindeki sunucu adının ortasından TCP paketini böler.',
-  tls_record_split:
-    'TLS ClientHello paketini ilk bayttan böler. SNI içermeyen başlangıçlarda da uygulanabilir.',
-  reverse_tls_split:
-    'İlk iki TLS baytını ayırır; devam parçasını önce, başlangıcı sonra gönderir. Ek bekleme eklemez.',
-  reverse_sni_split:
-    'SNI içinden böler; sonraki TCP parçasını önce gönderir. Gerçek akışın baytları değişmez.',
-};
-
 export default function App() {
   const [page, setPage] = useState<Page>('overview');
   useLayoutEffect(() => {
@@ -67,7 +53,10 @@ export default function App() {
 
   return (
     <div className="app-shell" data-motion={motion.enabled ? 'full' : 'reduced'}>
-      <aside className="sidebar">
+      <a className="skip-link" href="#main-content">
+        İçeriğe geç
+      </a>
+      <header className="app-header">
         <button
           className="brand"
           onClick={() => setPage('overview')}
@@ -76,10 +65,10 @@ export default function App() {
           <Mark />
           <span>
             Taira<span className="brand-light">DPI</span>
-            <small>LOCAL NETWORK ENGINE</small>
+            <small>YEREL AĞ MOTORU</small>
           </span>
         </button>
-        <div className="nav-label">KONTROL MERKEZİ</div>
+
         <nav aria-label="Ana menü">
           {navigation.map((item) => (
             <button
@@ -94,25 +83,12 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <div className="sidebar-bottom">
-          <div className="local-note">
-            <span className="tiny-mark">
-              <Icon name="device" size={17} />
-            </span>
-            <div>
-              Yalnızca cihazınızda<small>Hesap yok. Telemetri yok.</small>
-            </div>
-          </div>
-          <div className="sidebar-meta">
-            <span>
-              v0.3.0 <span className="alpha">ALPHA</span>
-            </span>
-            <span>Windows x64</span>
-          </div>
-        </div>
-      </aside>
+        <span className="header-edition">
+          Windows x64 <span>0.3 / alpha</span>
+        </span>
+      </header>
 
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <div className="topbar">
           <div className="breadcrumb">
             TAIRADPI <span>/</span> {navigation.find((item) => item.id === page)?.label}
@@ -139,7 +115,7 @@ export default function App() {
           </div>
         </div>
         <SpatialPage pageKey={page} enabled={motion.enabled}>
-          <header className="page-heading">
+          <header className={`page-heading ${page === 'overview' ? 'overview-heading' : ''}`}>
             <div>
               <div className="eyebrow">
                 TAIRADPI /{' '}
@@ -201,15 +177,15 @@ export default function App() {
                   <h2 id="connection-title">
                     {running ? (
                       <>
-                        Bağlantı motoru<span>devrede.</span>
+                        Motor açık.<span>Kontrol sizde.</span>
                       </>
                     ) : snapshot?.phase === 'faulted' ? (
                       <>
-                        Motor durduruldu.<span>Kontrol gerekli.</span>
+                        Bir kontrol<span>gerekli.</span>
                       </>
                     ) : (
                       <>
-                        Bağlantıya hazır.<span>Kontrol sizde.</span>
+                        Bağlantınız.<span>Kontrol sizde.</span>
                       </>
                     )}
                   </h2>
@@ -244,7 +220,9 @@ export default function App() {
                   <Icon name={running ? 'check' : 'info'} size={16} />
                   <span>
                     {running
-                      ? 'Motor aktif. Erişim başarısı ağınıza ve ISS’nizin DPI yöntemine bağlıdır.'
+                      ? dnsLine(snapshot)
+                        ? `Motor aktif. ${dnsLine(snapshot)}`
+                        : 'Motor aktif. Erişim başarısı ağınıza ve ISS’nizin DPI yöntemine bağlıdır.'
                       : online
                         ? (snapshot.message ??
                           (snapshot.driverReady
@@ -270,7 +248,7 @@ export default function App() {
                   label="İŞLENEN ADAY"
                   value={online ? snapshot.captured.toLocaleString('tr-TR') : '—'}
                   detail={
-                    snapshot?.settings.tcpReassembly ? 'Giden TCP/443' : 'TLS başlangıç adayları'
+                    snapshot?.profile.tcpReassembly ? 'Giden TCP/443' : 'TLS başlangıç adayları'
                   }
                 />
                 <Metric
@@ -315,7 +293,9 @@ export default function App() {
                       <Icon name="settings" size={17} /> İşleme profili
                     </span>
                     <button onClick={() => setPage('settings')}>
-                      {profileNames[snapshot?.settings.strategy ?? 'sni_split']}{' '}
+                      {snapshot
+                        ? `${snapshot.settings.method === 'auto' ? 'Otomatik' : 'Elle'} · ${profileLabel(snapshot.profile)}`
+                        : '—'}{' '}
                       <Icon name="arrow" size={15} />
                     </button>
                   </div>
@@ -326,7 +306,8 @@ export default function App() {
                   </div>
                   <h3>Cihazınızda işlenir.</h3>
                   <p>
-                    Trafik kaydı, analiz servisi veya hesap yok. İşlem yalnızca kendi cihazınızda.
+                    Trafik kaydı, analiz servisi veya hesap yok. DNS koruması açıkken sorgular
+                    seçtiğiniz sağlayıcıya gider.
                   </p>
                   <button className="text-button" onClick={() => setPage('privacy')}>
                     Gizlilik yaklaşımımız <Icon name="arrow" size={17} />
@@ -377,53 +358,21 @@ export default function App() {
               <section className="content-panel">
                 <div className="section-heading">
                   <div>
-                    <span className="eyebrow">02 / PAKET İŞLEME</span>
-                    <h2>İşleme profili</h2>
+                    <span className="eyebrow">02 / BAĞLANTI</span>
+                    <h2>Yöntem ve DNS</h2>
                   </div>
                   <Icon name="settings" />
                 </div>
-                <fieldset disabled={!online || running || busy}>
-                  <legend className="sr-only">İşleme profili</legend>
-                  {(
-                    [
-                      'sni_split',
-                      'tls_record_split',
-                      'reverse_tls_split',
-                      'reverse_sni_split',
-                    ] as const
-                  ).map((strategy) => (
-                    <label className="profile-option" key={strategy}>
-                      <input
-                        type="radio"
-                        name="strategy"
-                        value={strategy}
-                        checked={(snapshot?.settings.strategy ?? 'sni_split') === strategy}
-                        onChange={() =>
-                          snapshot && void engine.configure({ ...snapshot.settings, strategy })
-                        }
-                      />
-                      <span>
-                        <strong>
-                          {profileNames[strategy]}
-                          {strategy === 'sni_split' && (
-                            <span className="recommended">VARSAYILAN</span>
-                          )}
-                        </strong>
-                        <small>{profileDescriptions[strategy]}</small>
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
-                <p className="fine-print">
-                  {running
-                    ? 'Profil değiştirmek için önce motoru durdurun.'
-                    : 'Bu profiller TCP/443 içindir. Parçalı ClientHello için aşağıdaki yeniden birleştirme modunu açın. QUIC ve DNS engelleri kapsam dışındadır.'}
-                </p>
+                <ConnectionSettings
+                  settings={snapshot?.settings ?? null}
+                  disabled={!online || busy}
+                  onChange={(settings) => void engine.configure(settings)}
+                />
               </section>
               <AdvancedSettings
-                settings={snapshot?.settings ?? null}
-                disabled={!online || running || busy}
-                onChange={(settings) => void engine.configure(settings)}
+                profile={snapshot?.settings.manual ?? null}
+                disabled={!online || busy || snapshot?.settings.method !== 'manual'}
+                onChange={(manual) => snapshot && void engine.configure({ ...snapshot.settings, manual })}
               />
               <section className="content-panel">
                 <div className="section-heading">
@@ -490,8 +439,8 @@ export default function App() {
                   <dd>{snapshot ? snapshot.fakeSent.toLocaleString('tr-TR') : '—'}</dd>
                 </div>
                 <div>
-                  <dt>Birleştirmeden iletilen</dt>
-                  <dd>{snapshot ? snapshot.reassemblyBypassed.toLocaleString('tr-TR') : '—'}</dd>
+                  <dt>İlk segmentte bölünen</dt>
+                  <dd>{snapshot ? snapshot.firstSegment.toLocaleString('tr-TR') : '—'}</dd>
                 </div>
                 <div>
                   <dt>Bekleyen akış / tampon</dt>
@@ -557,8 +506,8 @@ export default function App() {
                   text="WinDivert DLL ve sürücüsü sabit SHA-256 değerleriyle doğrulanır. Kurulum sürücünün Windows imzasını da kontrol eder. Paket işleme mantığı Rust’tır; üçüncü taraf sürücü ayrı bir güven sınırıdır."
                 />
                 <PrivacyRow
-                  title="Sistem DNS’iniz sizde"
-                  text="TairaDPI bu sürümde DNS, proxy, sertifika deposu veya güvenlik duvarı ayarlarınızı değiştirmez."
+                  title="DNS sorgularınız"
+                  text="TairaDPI Windows DNS ayarlarınızı değiştirmez. DNS koruması açıkken sorgular İSS’niz yerine seçtiğiniz sağlayıcıya (Cloudflare, Quad9 veya Google) şifreli DoH ile gider; yanıtlar yalnızca bellekte, en çok 5 dakika tutulur."
                 />
               </section>
               <div className="honesty-note">

@@ -7,14 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 use taira_engine::packet::{split_into, MAX_PACKET_LEN};
-use taira_protocol::Strategy;
+use taira_protocol::SplitAt;
 
-fn bench(name: &str, packet: &[u8], strategy: Strategy, expected: bool) {
+fn bench(name: &str, packet: &[u8], split_at: SplitAt, expected: bool) {
     let (mut a, mut b) = (
         Vec::with_capacity(MAX_PACKET_LEN),
         Vec::with_capacity(MAX_PACKET_LEN),
     );
-    assert_eq!(split_into(packet, strategy, &mut a, &mut b), expected);
+    assert_eq!(split_into(packet, split_at, &mut a, &mut b), expected);
     // Amortize clock overhead and warm caches/code before measuring batches.
     let warm = Instant::now();
     let mut warm_iterations = 0u64;
@@ -22,7 +22,7 @@ fn bench(name: &str, packet: &[u8], strategy: Strategy, expected: bool) {
         for _ in 0..1000 {
             black_box(split_into(
                 black_box(packet),
-                black_box(strategy),
+                black_box(split_at),
                 &mut a,
                 &mut b,
             ));
@@ -37,7 +37,7 @@ fn bench(name: &str, packet: &[u8], strategy: Strategy, expected: bool) {
         for _ in 0..iterations {
             black_box(split_into(
                 black_box(packet),
-                black_box(strategy),
+                black_box(split_at),
                 &mut a,
                 &mut b,
             ));
@@ -65,11 +65,8 @@ fn main() {
         for len in [512, 1400] {
             let packet = support::packet(ipv6, len);
             let ip = if ipv6 { "ipv6" } else { "ipv4" };
-            for (label, strategy) in [
-                ("sni", Strategy::SniSplit),
-                ("record", Strategy::TlsRecordSplit),
-            ] {
-                bench(&format!("{ip}_{len}_{label}"), &packet, strategy, true);
+            for (label, split_at) in [("sni", SplitAt::Sni), ("record", SplitAt::Record1)] {
+                bench(&format!("{ip}_{len}_{label}"), &packet, split_at, true);
             }
         }
     }
@@ -78,13 +75,13 @@ fn main() {
     bench(
         "reject_application_data",
         &application_data,
-        Strategy::SniSplit,
+        SplitAt::Sni,
         false,
     );
     bench(
         "reject_truncated",
         &application_data[..100],
-        Strategy::SniSplit,
+        SplitAt::Sni,
         false,
     );
 }

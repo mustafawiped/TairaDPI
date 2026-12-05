@@ -1,8 +1,9 @@
 //! WinDivert 2.2 x64 ABI boundary. DLL and driver bytes are pinned before loading.
+use crate::EngineStatus;
 use libloading::os::windows::Library;
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::{c_void, CString},
+    ffi::{c_void, CStr, CString},
     fs::{File, OpenOptions},
     io::Read,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
@@ -15,10 +16,10 @@ use std::{
     time::Instant,
 };
 #[cfg(test)]
-use taira_protocol::Strategy;
-use taira_protocol::{Phase, Settings, Snapshot};
+use taira_protocol::SplitAt;
+use taira_protocol::{Phase, Profile};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_IO_PENDING, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Threading::{CreateEventW, ResetEvent, WaitForSingleObject, INFINITE},
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
@@ -56,16 +57,16 @@ type SetParam = unsafe extern "system" fn(Handle, i32, u64) -> i32;
 
 #[repr(C, align(8))]
 #[derive(Clone, Copy)]
-struct Address {
-    timestamp: i64,
-    flags: u32,
-    reserved: u32,
-    data: [u8; 64],
+pub(crate) struct Address {
+    pub(crate) timestamp: i64,
+    pub(crate) flags: u32,
+    pub(crate) reserved: u32,
+    pub(crate) data: [u8; 64],
 }
 const _: () = assert!(std::mem::size_of::<Address>() == 80);
 
-struct Api {
-    _library: Library,
+pub(crate) struct Api {
+    pub(crate) _library: Library,
     // Keep file contents and names locked until after the DLL unloads.
     _verified_files: [File; 2],
     open: Open,
@@ -73,7 +74,7 @@ struct Api {
     send: Send,
     shutdown: Shutdown,
     close: Close,
-    checksums: Checksums,
+    pub(crate) checksums: Checksums,
     set_param: SetParam,
 }
 
@@ -124,7 +125,7 @@ fn lock_verified_files(directory: &Path) -> Result<[File; 2], String> {
 }
 
 impl Api {
-    fn load(directory: &Path) -> Result<Self, String> {
+    pub(crate) fn load(directory: &Path) -> Result<Self, String> {
         let verified_files = lock_verified_files(directory)?;
         // SAFETY: this exact x64 DLL is hash-pinned; only its own directory and System32
         // are searched for dependencies. Installation ACLs disallow user modification.
@@ -153,13 +154,37 @@ impl Api {
     }
 }
 
-struct Device {
+pub(crate) struct Device {
     api: Api,
     handle: usize,
     closed: Mutex<bool>,
 }
 impl Device {
-    fn shutdown(&self) {
+    /// Opens a network-layer handle with the engine's queue limits; on error nothing stays open.
+    pub(crate) fn open(api: Api, filter: &CStr) -> Result<Self, String> {
+        // SAFETY: API lifetime outlives the handle; filter is a valid terminated string.
+        let handle = unsafe { (api.open)(filter.as_ptr(), 0, 0, 0) };
+        if handle as isize == -1 {
+            return Err(format!(
+                "WinDivert başlatılamadı (Windows {}). Sürücü ve hizmet yetkilerini kontrol edin.",
+                std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+            ));
+        }
+        let device = Device {
+            api,
+            handle: handle as usize,
+            closed: Mutex::new(false),
+        };
+        // Bound kernel queue memory and latency. Any rejected parameter aborts startup.
+        for (param, value) in [(0, 2048), (1, 512), (2, 4 * 1024 * 1024)] {
+            // SAFETY: the handle was just opened by this API and is not shared yet.
+            if unsafe { (device.api.set_param)(handle, param, value) } == 0 {
+                return Err("WinDivert kuyruk sınırları ayarlanamadı.".into());
+            }
+        }
+        Ok(device)
+    }
+    pub(crate) fn shutdown(&self) {
         let closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
         if !*closed {
             // SAFETY: close is serialized by this mutex. RECV shutdown permits queue draining.
@@ -178,7 +203,12 @@ impl Device {
             *closed = true;
         }
     }
-    fn send(&self, packet: &mut [u8], address: &mut Address, checksums_ready: bool) -> bool {
+    pub(crate) fn send(
+        &self,
+        packet: &mut [u8],
+        address: &mut Address,
+        checksums_ready: bool,
+    ) -> bool {
         let mut sent = 0;
         if checksums_ready {
             // Prepared bytes must survive injection, including opt-in deliberately
@@ -190,7 +220,9 @@ impl Device {
             } // IPChecksum
         }
         // SAFETY: buffers are valid for the synchronous calls, address matches the x64 ABI,
-        // and the receive worker is the only thread that sends or closes this handle.
+        // and no send can race the close: closing on drop needs ownership, so no reference is
+        // left to send with, and the engine's receive worker, the only thread that sends on the
+        // engine's handle, calls `close` itself only after its last send.
         unsafe {
             (checksums_ready
                 || (self.api.checksums)(
@@ -224,7 +256,7 @@ struct Stats {
     fault: AtomicU32,
     fake_sent: AtomicU64,
     reassembled: AtomicU64,
-    reassembly_bypassed: AtomicU64,
+    first_segment: AtomicU64,
     pending_flows: AtomicU64,
     buffered_bytes: AtomicU64,
 }
@@ -251,8 +283,8 @@ impl Engine {
             driver_ready,
         }
     }
-    pub fn start(&mut self, settings: &Settings) -> Result<(), String> {
-        settings.validate()?;
+    pub fn start(&mut self, profile: &Profile) -> Result<(), String> {
+        profile.validate()?;
         if self
             .running
             .as_ref()
@@ -263,43 +295,25 @@ impl Engine {
         self.stop();
         let api = Api::load(&self.directory).inspect_err(|_| self.driver_ready = false)?;
         self.driver_ready = true;
-        let filter = CString::new(if settings.tcp_reassembly {
+        let filter = CString::new(if profile.tcp_reassembly {
             REASSEMBLY_FILTER
         } else {
             FILTER
         })
         .expect("static filter has no NUL");
-        // SAFETY: API lifetime outlives the handle; filter is a valid terminated string.
-        let handle = unsafe { (api.open)(filter.as_ptr(), 0, 0, 0) };
-        if handle as isize == -1 {
-            return Err(format!(
-                "WinDivert başlatılamadı (Windows {}). Sürücü ve hizmet yetkilerini kontrol edin.",
-                std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
-            ));
-        }
-        let device = Arc::new(Device {
-            api,
-            handle: handle as usize,
-            closed: Mutex::new(false),
-        });
-        // Bound kernel queue memory and latency. Any rejected parameter aborts startup.
-        for (param, value) in [(0, 2048), (1, 512), (2, 4 * 1024 * 1024)] {
-            if unsafe { (device.api.set_param)(handle, param, value) } == 0 {
-                return Err("WinDivert kuyruk sınırları ayarlanamadı.".into());
-            }
-        }
+        let device = Arc::new(Device::open(api, &filter)?);
         self.stats = Arc::new(Stats::default());
         let stats = self.stats.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let worker_device = device.clone();
-        let settings = settings.clone();
+        let profile = *profile;
         let thread = thread::Builder::new()
             .name("taira-packets".into())
             .spawn(move || {
                 // Catch unwinding so a fault cannot leave a live interception handle in the controller.
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run(&worker_device, &worker_stop, &stats, settings)
+                    run(&worker_device, &worker_stop, &stats, profile)
                 }));
                 if result.is_err() {
                     stats.fault.store(1, Ordering::Release);
@@ -316,14 +330,16 @@ impl Engine {
         });
         Ok(())
     }
+    /// Also clears a fault: a stopped engine reports `Phase::Stopped` and no message.
     pub fn stop(&mut self) {
         if let Some(running) = self.running.take() {
             running.stop.store(true, Ordering::Release);
             running.device.shutdown();
             let _ = running.thread.join();
         }
+        self.stats.fault.store(0, Ordering::Release);
     }
-    pub fn snapshot(&self, settings: Settings) -> Snapshot {
+    pub fn status(&self) -> EngineStatus {
         let fault = self.stats.fault.load(Ordering::Acquire);
         let phase = if fault != 0 {
             Phase::Faulted
@@ -332,14 +348,14 @@ impl Engine {
         } else {
             Phase::Stopped
         };
-        Snapshot {
+        EngineStatus {
             phase,
             captured: self.stats.captured.load(Ordering::Relaxed),
             split: self.stats.split.load(Ordering::Relaxed),
+            first_segment: self.stats.first_segment.load(Ordering::Relaxed),
             errors: self.stats.errors.load(Ordering::Relaxed),
             fake_sent: self.stats.fake_sent.load(Ordering::Relaxed),
             reassembled: self.stats.reassembled.load(Ordering::Relaxed),
-            reassembly_bypassed: self.stats.reassembly_bypassed.load(Ordering::Relaxed),
             pending_flows: self.stats.pending_flows.load(Ordering::Relaxed),
             buffered_bytes: self.stats.buffered_bytes.load(Ordering::Relaxed),
             uptime_seconds: self
@@ -347,7 +363,6 @@ impl Engine {
                 .as_ref()
                 .filter(|_| phase == Phase::Running)
                 .map_or(0, |r| r.since.elapsed().as_secs()),
-            settings,
             driver_ready: self.driver_ready,
             message: if fault != 0 {
                 Some(
@@ -366,13 +381,13 @@ impl Drop for Engine {
     }
 }
 
-fn os_error() -> u32 {
+pub(crate) fn os_error() -> u32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(1) as u32
 }
 
 /// Box keeps every OVERLAPPED output address stable. Drop cancels AND waits
 /// before any buffer/event is released, including a panic during expiration.
-struct ReceiveOperation<'a> {
+pub(crate) struct ReceiveOperation<'a> {
     device: &'a Device,
     packet: Zeroizing<Vec<u8>>,
     address: Address,
@@ -382,7 +397,7 @@ struct ReceiveOperation<'a> {
     pending: bool,
 }
 impl<'a> ReceiveOperation<'a> {
-    fn new(device: &'a Device) -> Result<Box<Self>, u32> {
+    pub(crate) fn new(device: &'a Device) -> Result<Box<Self>, u32> {
         // SAFETY: null security/name, manual reset event exclusively owned here.
         let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if event.is_null() {
@@ -406,7 +421,7 @@ impl<'a> ReceiveOperation<'a> {
             pending: false,
         }))
     }
-    fn begin(&mut self) -> Result<(), u32> {
+    pub(crate) fn begin(&mut self) -> Result<(), u32> {
         assert!(!self.pending);
         self.len = 0;
         self.address_len = 80;
@@ -445,14 +460,27 @@ impl<'a> ReceiveOperation<'a> {
         if !self.pending {
             return Ok(true);
         }
+        // SAFETY: the event stays open while this operation is alive.
+        match unsafe { WaitForSingleObject(self.overlapped.hEvent, timeout) } {
+            WAIT_TIMEOUT => return Ok(false),
+            WAIT_OBJECT_0 => {}
+            _ => return Err(os_error()),
+        }
+        self.complete()?;
+        Ok(true)
+    }
+    pub(crate) fn pending(&self) -> bool {
+        self.pending
+    }
+    /// Manual-reset completion event; only `begin` resets it.
+    pub(crate) fn event(&self) -> HANDLE {
+        self.overlapped.hEvent
+    }
+    /// Collects a pending request once its event is signaled.
+    pub(crate) fn complete(&mut self) -> Result<(), u32> {
         // SAFETY: event and request are alive; no receive buffers are accessed
         // until GetOverlappedResult confirms this request has completed.
         unsafe {
-            match WaitForSingleObject(self.overlapped.hEvent, timeout) {
-                WAIT_TIMEOUT => return Ok(false),
-                WAIT_OBJECT_0 => {}
-                _ => return Err(os_error()),
-            }
             let ok = GetOverlappedResult(
                 self.device.handle as Handle,
                 &self.overlapped,
@@ -469,7 +497,16 @@ impl<'a> ReceiveOperation<'a> {
             }
             self.pending = false;
         }
-        Ok(true)
+        Ok(())
+    }
+    /// The completed packet and its address, valid until the next `begin`. `None`
+    /// while a request is pending or when the driver reported a malformed completion.
+    pub(crate) fn received(&mut self) -> Option<(&mut [u8], Address)> {
+        let len = self.len as usize;
+        if self.pending || self.address_len != 80 || len == 0 || len > self.packet.len() {
+            return None;
+        }
+        Some((&mut self.packet[..len], self.address))
     }
 }
 impl Drop for ReceiveOperation<'_> {
@@ -500,8 +537,8 @@ fn update_stats(stats: &Stats, processor: &crate::stream::Processor<Address>) {
         .reassembled
         .store(counters.reassembled, Ordering::Relaxed);
     stats
-        .reassembly_bypassed
-        .store(counters.reassembly_bypassed, Ordering::Relaxed);
+        .first_segment
+        .store(counters.first_segment, Ordering::Relaxed);
     stats
         .pending_flows
         .store(processor.pending_flows() as u64, Ordering::Relaxed);
@@ -509,8 +546,8 @@ fn update_stats(stats: &Stats, processor: &crate::stream::Processor<Address>) {
         .buffered_bytes
         .store(processor.buffered_bytes() as u64, Ordering::Relaxed);
 }
-fn run(device: &Device, stop: &AtomicBool, stats: &Stats, settings: Settings) {
-    let mut processor = crate::stream::Processor::new(settings).expect("validated settings");
+fn run(device: &Device, stop: &AtomicBool, stats: &Stats, profile: Profile) {
+    let mut processor = crate::stream::Processor::new(profile).expect("validated profile");
     let mut receive = match ReceiveOperation::new(device) {
         Ok(receive) => receive,
         Err(error) => {
@@ -610,6 +647,17 @@ mod tests {
     }
 
     #[test]
+    fn stop_clears_fault() {
+        let mut engine = Engine::new(PathBuf::new());
+        engine.stats.fault.store(5, Ordering::Release);
+        assert_eq!(engine.status().phase, Phase::Faulted);
+        engine.stop();
+        let status = engine.status();
+        assert_eq!(status.phase, Phase::Stopped);
+        assert_eq!(status.message, None);
+    }
+
+    #[test]
     fn missing_dependencies_are_rejected() {
         let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
         assert!(verify_files(&directory).is_err());
@@ -701,10 +749,10 @@ mod tests {
             assert_eq!(before[tcp + 17] ^ fake[tcp + 17], 1);
             fake[tcp + 17] ^= 1;
             assert_eq!(before, fake, "only the checksum bit may differ");
-            for strategy in [Strategy::SniSplit, Strategy::TlsRecordSplit] {
+            for split_at in [SplitAt::Sni, SplitAt::Record1] {
                 let packet = crate::packet::tests::fixture(ipv6);
                 let (mut a, mut b) = (Vec::new(), Vec::new());
-                assert!(crate::packet::split_into(&packet, strategy, &mut a, &mut b));
+                assert!(crate::packet::split_into(&packet, split_at, &mut a, &mut b));
                 let mut fake = Vec::new();
                 let mut ttl = Vec::new();
                 assert!(crate::packet::fake_into(&packet, None, &mut fake));

@@ -19,11 +19,12 @@ try {
     foreach ($name in @('WinDivert.dll', 'WinDivert64.sys', 'LICENSE')) { Copy-Item -LiteralPath (Join-Path $repo "vendor\windivert\$name") -Destination $out -Force }
     Copy-Item -LiteralPath 'README.md','THIRD_PARTY_NOTICES.md' -Destination $out -Force
     Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $out 'TAIRADPI-LICENSE') -Force
-    Copy-Item -LiteralPath "$PSScriptRoot\install-service.ps1","$PSScriptRoot\uninstall-service.ps1","$PSScriptRoot\update-service.ps1" -Destination $out -Force
+    Copy-Item -LiteralPath "$PSScriptRoot\install-service.ps1","$PSScriptRoot\uninstall-service.ps1","$PSScriptRoot\update-service.ps1","$PSScriptRoot\service-update-files.ps1" -Destination $out -Force
+    Copy-Item -LiteralPath 'public/fonts/Inter-LICENSE.txt' -Destination (Join-Path $out 'INTER-LICENSE.txt') -Force
     $docsOut = Join-Path $out 'docs'
     if ((Test-Path -LiteralPath $docsOut) -and ((Get-Item -LiteralPath $docsOut).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Release docs klasörü bir bağlantı; paketleme durduruldu.' }
     New-Item -ItemType Directory -Path $docsOut -Force | Out-Null
-    $docs = @('ARCHITECTURE.md','VALIDATION.md','ENGINE-PERFORMANCE.md','SERVICE-SECURITY.md','ADVANCED-ENGINE.md','LIVE-TEST-2026-09-17.md','GOODBYEDPI-RESEARCH.md','LIVE-TEST-0.3.md')
+    $docs = @('ARCHITECTURE.md','VALIDATION.md','ENGINE-PERFORMANCE.md','SERVICE-SECURITY.md','ADVANCED-ENGINE.md','LIVE-TEST-2026-09-17.md','GOODBYEDPI-RESEARCH.md','LIVE-TEST-0.3.md','INTERFACE-DESIGN.md')
     foreach ($name in $docs) { Copy-Item -LiteralPath (Join-Path $repo "docs\$name") -Destination $docsOut -Force }
     $instructions = @'
 TairaDPI 0.3.0 — Windows 10/11 x64 masaüstü önizlemesi
@@ -56,7 +57,7 @@ SHA256SUMS.txt, bu paketin dosyalarının SHA-256 özetlerini içerir.
 Bu liste yayıncı kimliği veya kod imzası yerine geçmez.
 '@
     Set-Content -LiteralPath (Join-Path $out 'BASLANGIC.txt') -Value $instructions -Encoding utf8
-    $files = @('taira-service.exe','tairadpi.exe','WinDivert.dll','WinDivert64.sys','LICENSE','TAIRADPI-LICENSE','README.md','THIRD_PARTY_NOTICES.md','install-service.ps1','uninstall-service.ps1','update-service.ps1','BASLANGIC.txt')
+    $files = @('taira-service.exe','tairadpi.exe','WinDivert.dll','WinDivert64.sys','LICENSE','TAIRADPI-LICENSE','INTER-LICENSE.txt','README.md','THIRD_PARTY_NOTICES.md','install-service.ps1','uninstall-service.ps1','update-service.ps1','service-update-files.ps1','BASLANGIC.txt')
     $hashedFiles = $files + @($docs | ForEach-Object { "docs/$_" })
     $checksums = foreach ($name in $hashedFiles) { '{0}  {1}' -f (Get-FileHash -LiteralPath (Join-Path $out $name) -Algorithm SHA256).Hash.ToLowerInvariant(), $name }
     Set-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt') -Value $checksums -Encoding ascii
@@ -68,4 +69,3 @@ Bu liste yayıncı kimliği veya kod imzası yerine geçmez.
     Write-Host 'Hizmet kurulumu: yönetici PowerShell ile .artifacts\release\install-service.ps1'
     Write-Host 'Arayüz: .artifacts\release\tairadpi.exe (normal kullanıcı olarak)'
 } finally { Pop-Location }
-

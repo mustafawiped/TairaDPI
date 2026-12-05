@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/protocol", "crates/engine", "crates/service", "src-tauri"]
-default-members = ["crates/protocol", "crates/engine", "crates/service"]
+members = ["crates/protocol", "crates/engine", "crates/dns", "crates/service", "src-tauri"]
+default-members = ["crates/protocol", "crates/engine", "crates/dns", "crates/service"]
 resolver = "2"
 
 [workspace.package]

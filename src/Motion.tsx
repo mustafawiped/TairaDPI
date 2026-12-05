@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Icon, Mark } from './Icons';
+import { Icon } from './Icons';
 
 export function useMotion() {
   const [allowed, setAllowed] = useState(true);
@@ -65,42 +65,29 @@ export const ConnectionCore = memo(function ConnectionCore({
   }, [enabled]);
   return (
     <div className={`core-scene ${phase} ${expanded ? 'expanded' : ''}`}>
-      <span className="core-coordinate">T / 01 — LOCAL ENGINE</span>
-      <div className="core-grid" aria-hidden="true" />
+      <span className="core-coordinate">TAIRA / BAĞLANTI ALANI</span>
+
       <button
         className="core-interaction"
         type="button"
-        aria-label="3D bağlantı modelinin katmanlarını incele"
+        aria-label="Bağlantı görselinin derinliğini değiştir"
         aria-pressed={expanded}
         disabled={!enabled}
         onClick={() => setExpanded((value) => !value)}
-        title="Katmanları açmak için tıklayın"
+        title="Parçacık katmanlarını açmak için tıklayın"
       >
-        <div className="core-assembly" aria-hidden="true">
-          <div className="core-base">
-            <div className="base-lines" />
-          </div>
-          <div className="core-plane plane-back">
-            <span>WINDOWS / NETWORK</span>
-            <i />
-            <i />
-            <i />
-          </div>
-          <div className="core-plane plane-mid">
-            <div className="plane-traces" />
-            <span>RUST / PACKET ENGINE</span>
-          </div>
-          <div className="core-plane plane-top">
-            <span className="plane-bolts" />
-            <div className="chip">
-              <Mark />
-              <div className="chip-pins" />
+        <div className="constellation" aria-hidden="true">
+          {[0, 1, 2].map((layer) => (
+            <div className={`constellation-layer depth-${layer}`} key={layer}>
+              <img
+                src={`/constellation/layer-${layer}.svg`}
+                width="600"
+                height="540"
+                alt=""
+                draggable={false}
+              />
             </div>
-            <span className="plane-label">
-              TAIRADPI<span>LOCAL PROCESSING UNIT</span>
-            </span>
-            <span className="chip-led" />
-          </div>
+          ))}
         </div>
       </button>
       <div className="core-caption">
@@ -112,7 +99,7 @@ export const ConnectionCore = memo(function ConnectionCore({
             : 'MOTOR BEKLEMEDE'}
         <span className="core-caption-divider" />
         <Icon name="layers" size={12} />
-        <span>{enabled ? 'Katmanları incele' : 'Hareket kapalı'}</span>
+        <span>{enabled ? 'Derinliği keşfet' : 'Hareket kapalı'}</span>
       </div>
     </div>
   );

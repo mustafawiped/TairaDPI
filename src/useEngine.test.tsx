@@ -11,24 +11,27 @@ vi.mock('./bridge', () => ({
 }));
 
 function snapshot(phase: Snapshot['phase']): Snapshot {
+  const profile = {
+    splitAt: 'record2',
+    order: 'normal',
+    fakeMode: 'off',
+    fakeTtl: 3,
+    tcpReassembly: false,
+  } as const;
   return {
     phase,
+    uptimeSeconds: 0,
     captured: 0,
     split: 0,
-    errors: 0,
-    fakeSent: 0,
+    firstSegment: 0,
     reassembled: 0,
-    reassemblyBypassed: 0,
+    fakeSent: 0,
+    errors: 0,
     pendingFlows: 0,
     bufferedBytes: 0,
-    uptimeSeconds: 0,
-    settings: {
-      autoConnect: false,
-      strategy: 'sni_split',
-      tcpReassembly: false,
-      fakeMode: 'off',
-      fakeTtl: 3,
-    },
+    settings: { autoConnect: false, method: 'auto', manual: profile, dns: 'cloudflare' },
+    profile,
+    dns: { state: 'protected', answered: 0, fallback: 0, passed: 0 },
     driverReady: true,
     message: null,
   };

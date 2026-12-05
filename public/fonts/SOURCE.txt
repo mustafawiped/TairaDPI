@@ -1,0 +1,1 @@
+Inter by Rasmus Andersson. Commit: 353b61b9f4430d5f420d56605a6e7993e0941470. Source: https://github.com/rsms/inter. Unmodified InterVariable.woff2, SIL OFL 1.1.

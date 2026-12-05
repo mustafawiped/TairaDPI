@@ -70,3 +70,5 @@ Henüz referans uygulamaya karşı sonuç yok. Aynı makine/ağ/iş yükü ile m
 4. QUIC/HTTP3 için ayrı yaklaşım; sessizce UDP engellemek varsayılan olmamalı.
 5. İmzalı kurulum paketi, imzalı sürüm güncellemeleri, SBOM ve bağımsız güvenlik değerlendirmesi.
 
+
+0.3 güncelleme sağlamlığı ve gerçek IPC bozuk istek kabul testleri: [güncel güvenlik sonuçları](SERVICE-SECURITY.md). Bu kontroller bağımsız güvenlik denetiminin yerine geçmez.

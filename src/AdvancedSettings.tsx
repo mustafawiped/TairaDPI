@@ -1,25 +1,78 @@
-import { type Settings } from './bridge';
+import { type Profile } from './bridge';
 import { Icon } from './Icons';
 
 export function AdvancedSettings({
-  settings,
+  profile,
   disabled,
   onChange,
 }: {
-  settings: Settings | null;
+  profile: Profile | null;
   disabled: boolean;
-  onChange: (settings: Settings) => void;
+  onChange: (profile: Profile) => void;
 }) {
-  const locked = disabled || !settings;
+  const locked = disabled || !profile;
   return (
     <section className="content-panel">
       <div className="section-heading">
         <div>
           <span className="eyebrow">03 / GELİŞMİŞ MOTOR</span>
-          <h2>Akış ve sahte paket</h2>
+          <h2>Elle profil</h2>
         </div>
         <Icon name="code" />
       </div>
+      <p className="fine-print">Bu ayarlar yalnızca Elle yönteminde kullanılır.</p>
+      <fieldset disabled={locked}>
+        <legend className="sr-only">Bölme konumu</legend>
+        {(
+          [
+            ['record1', 'TLS başlığı · 1 bayt', 'İlk segmentin ilk baytı ayrı gönderilir.'],
+            ['record2', 'TLS başlığı · 2 bayt', 'İlk segmentin ilk iki baytı ayrı gönderilir.'],
+            [
+              'sni',
+              'SNI ortası',
+              'Sunucu adının ortasından böler; ad ilk segmentte değilse 2. bayttan böler.',
+            ],
+          ] as const
+        ).map(([value, title, description]) => (
+          <label className="profile-option" key={value}>
+            <input
+              type="radio"
+              name="splitAt"
+              checked={(profile?.splitAt ?? 'record2') === value}
+              onChange={() => !locked && profile && onChange({ ...profile, splitAt: value })}
+            />
+            <span>
+              <strong>
+                {title}
+                {value === 'record2' && <span className="recommended">ÖNERİLEN</span>}
+              </strong>
+              <small>{description}</small>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset disabled={locked}>
+        <legend className="sr-only">Sıra</legend>
+        {(
+          [
+            ['normal', 'Normal sıra', 'Parçalar sırayla gönderilir.'],
+            ['reverse', 'Ters sıra', 'Sonraki parça önce gönderilir.'],
+          ] as const
+        ).map(([value, title, description]) => (
+          <label className="profile-option" key={value}>
+            <input
+              type="radio"
+              name="order"
+              checked={(profile?.order ?? 'normal') === value}
+              onChange={() => !locked && profile && onChange({ ...profile, order: value })}
+            />
+            <span>
+              <strong>{title}</strong>
+              <small>{description}</small>
+            </span>
+          </label>
+        ))}
+      </fieldset>
       <label className={`toggle-row ${locked ? 'unavailable' : ''}`}>
         <span>
           <strong>TCP yeniden birleştirme</strong>
@@ -31,10 +84,10 @@ export function AdvancedSettings({
           type="checkbox"
           role="switch"
           aria-label="TCP yeniden birleştirme"
-          checked={settings?.tcpReassembly ?? false}
+          checked={profile?.tcpReassembly ?? false}
           disabled={locked}
           onChange={(event) =>
-            !locked && settings && onChange({ ...settings, tcpReassembly: event.target.checked })
+            !locked && profile && onChange({ ...profile, tcpReassembly: event.target.checked })
           }
         />
         <span className="switch-track" aria-hidden="true">
@@ -42,8 +95,8 @@ export function AdvancedSettings({
         </span>
       </label>
       <p className="fine-print">
-        Bu modda giden TCP/443 veri paketleri motordan geçer; CPU maliyeti artabilir.
-        Tamamlanamayan, çelişen veya sınırı aşan başlangıçlar özgün paketleriyle iletilir.
+        Bu modda giden TCP/443 veri paketleri motordan geçer; CPU maliyeti artabilir. Tamamlanamayan
+        başlangıçlar ilk segmentten bölünerek iletilir.
       </p>
       <fieldset disabled={locked}>
         <legend className="sr-only">Sahte paket yöntemi</legend>
@@ -68,7 +121,7 @@ export function AdvancedSettings({
             [
               'sequence_and_checksum',
               'Sahte paket · iki yöntem',
-              'Önce checksum, ardından sıra numarası yöntemiyle iki ayrı sahte paket gönderir. 32 paket/sn bütçesi iki paketi de sayar.',
+              'Önce checksum, ardından sıra numarası yöntemiyle iki ayrı sahte paket gönderir. 1024 paket/sn bütçesi iki paketi de sayar.',
             ],
           ] as const
         ).map(([value, title, description]) => (
@@ -76,8 +129,8 @@ export function AdvancedSettings({
             <input
               type="radio"
               name="fakeMode"
-              checked={(settings?.fakeMode ?? 'off') === value}
-              onChange={() => !locked && settings && onChange({ ...settings, fakeMode: value })}
+              checked={(profile?.fakeMode ?? 'off') === value}
+              onChange={() => !locked && profile && onChange({ ...profile, fakeMode: value })}
             />
             <span>
               <strong>{title}</strong>
@@ -93,12 +146,12 @@ export function AdvancedSettings({
         </span>
         <select
           aria-label="Sahte paket TTL değeri"
-          value={settings?.fakeTtl ?? 3}
-          disabled={locked || settings?.fakeMode !== 'ttl'}
+          value={profile?.fakeTtl ?? 3}
+          disabled={locked || profile?.fakeMode !== 'ttl'}
           onChange={(event) =>
             !locked &&
-            settings?.fakeMode === 'ttl' &&
-            onChange({ ...settings, fakeTtl: Number(event.target.value) })
+            profile?.fakeMode === 'ttl' &&
+            onChange({ ...profile, fakeTtl: Number(event.target.value) })
           }
         >
           {Array.from({ length: 32 }, (_, i) => (
@@ -114,9 +167,9 @@ export function AdvancedSettings({
       </p>
       <p className="fine-print">
         Sahte içerik sabit bir örnek alan adı kullanır; gerçek SNI kopyalanmaz. Tekrarlanan
-        başlangıçlar 5 saniye boyunca bastırılır; saniyelik bütçe 32 pakettir. TTL elle seçilir;
-        doğru değer ağ yoluna bağlıdır ve erişim başarısı garanti edilmez. Değişiklikler için motoru
-        durdurun.
+        başlangıçlar 5 saniye boyunca bastırılır; saniyelik bütçe 1024 pakettir. TTL elle seçilir;
+        doğru değer ağ yoluna bağlıdır ve erişim başarısı garanti edilmez. Değişiklikler motor
+        çalışırken hemen uygulanır.
       </p>
     </section>
   );
