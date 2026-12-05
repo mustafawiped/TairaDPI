@@ -195,6 +195,80 @@ describe('useEngine service state', () => {
   });
 });
 
+describe('useEngine pending action', () => {
+  it('reports the pending start and clears it when it settles', async () => {
+    const start = deferred<Snapshot>();
+    call.mockImplementation(async (command: string) => {
+      if (command === 'get_launch_at_login') return false;
+      if (command === 'start_engine') return start.promise;
+      return snapshot('stopped');
+    });
+    const { result } = renderHook(useEngine);
+    await settle();
+    expect(result.current.pending).toBeNull();
+    let done!: Promise<void>;
+    act(() => {
+      done = result.current.toggle();
+    });
+    expect(result.current.pending).toBe('start');
+    expect(result.current.busy).toBe(true);
+    await act(async () => {
+      start.resolve(snapshot('running'));
+      await done;
+    });
+    expect(result.current.pending).toBeNull();
+    expect(result.current.busy).toBe(false);
+  });
+
+  it('reports a pending stop for a running engine', async () => {
+    const stop = deferred<Snapshot>();
+    call.mockImplementation(async (command: string) => {
+      if (command === 'get_launch_at_login') return false;
+      if (command === 'stop_engine') return stop.promise;
+      return snapshot('running');
+    });
+    const { result } = renderHook(useEngine);
+    await settle();
+    let done!: Promise<void>;
+    act(() => {
+      done = result.current.toggle();
+    });
+    expect(result.current.pending).toBe('stop');
+    await act(async () => {
+      stop.reject(new Error('x'));
+      await done;
+    });
+    expect(result.current.pending).toBeNull();
+  });
+
+  it.each([
+    ['configure', 'save_settings', 'settings'],
+    ['setLogin', 'set_launch_at_login', 'login'],
+  ] as const)('marks %s as pending while %s runs', async (method, command, pending) => {
+    const running = deferred<unknown>();
+    call.mockImplementation(async (requested: string) => {
+      if (requested === 'get_launch_at_login') return false;
+      if (requested === command) return running.promise;
+      return snapshot('stopped');
+    });
+    const { result } = renderHook(useEngine);
+    await settle();
+    let done!: Promise<void>;
+    act(() => {
+      done =
+        method === 'configure'
+          ? result.current.configure(snapshot('stopped').settings)
+          : result.current.setLogin(true);
+    });
+    expect(result.current.pending).toBe(pending);
+    await act(async () => {
+      running.resolve(method === 'configure' ? snapshot('stopped') : true);
+      await done;
+    });
+    expect(result.current.pending).toBeNull();
+  });
+});
+
 describe('useEngine polling budget', () => {
   it('pauses while hidden, resumes immediately and stops after unmount', async () => {
     const { unmount } = renderHook(useEngine);

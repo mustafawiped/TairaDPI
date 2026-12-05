@@ -1,19 +1,15 @@
 import type { DnsProvider, Method, Settings } from './bridge';
 
-const methods: readonly (readonly [Method, string, string])[] = [
-  [
-    'auto',
-    'Otomatik',
-    'Önerilen yöntem: TLS başlığı ilk segmentte 2 bayttan bölünür; bekleme ve sahte paket yok.',
-  ],
-  ['manual', 'Elle', 'Gelişmiş bölümünde seçtiğiniz profil kullanılır.'],
+const methods: readonly (readonly [Method, string])[] = [
+  ['auto', 'Otomatik'],
+  ['manual', 'Elle'],
 ];
 
-const providers: readonly (readonly [DnsProvider, string, string | null])[] = [
-  ['cloudflare', 'Cloudflare', null],
-  ['quad9', 'Quad9', null],
-  ['google', 'Google', null],
-  ['off', 'Kapalı', 'Sorgular ağınızın DNS sunucusuna gider; zehirli yanıtlar düzeltilmez.'],
+const providers: readonly (readonly [DnsProvider, string])[] = [
+  ['cloudflare', 'Cloudflare (varsayılan)'],
+  ['quad9', 'Quad9'],
+  ['google', 'Google'],
+  ['off', 'Kapalı'],
 ];
 
 export function ConnectionSettings({
@@ -28,47 +24,42 @@ export function ConnectionSettings({
   const locked = disabled || !settings;
   return (
     <>
-      <fieldset disabled={locked}>
-        <legend className="sr-only">Yöntem</legend>
-        {methods.map(([value, title, description]) => (
-          <label className="profile-option" key={value}>
-            <input
-              type="radio"
-              name="method"
-              checked={settings?.method === value}
-              onChange={() => !locked && settings && onChange({ ...settings, method: value })}
-            />
-            <span>
-              <strong>{title}</strong>
-              <small>{description}</small>
-            </span>
-          </label>
+      <div className="segmented" role="group" aria-label="Yöntem">
+        {methods.map(([value, title]) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={settings?.method === value}
+            disabled={locked}
+            // The selected method is already saved; clicking it again saves nothing.
+            onClick={() =>
+              !locked && settings.method !== value && onChange({ ...settings, method: value })
+            }
+          >
+            {title}
+          </button>
         ))}
-      </fieldset>
-      <fieldset disabled={locked}>
-        <legend className="sr-only">DNS koruması</legend>
-        {providers.map(([value, title, description]) => (
-          <label className="profile-option" key={value}>
-            <input
-              type="radio"
-              name="dns"
-              checked={settings?.dns === value}
-              onChange={() => !locked && settings && onChange({ ...settings, dns: value })}
-            />
-            <span>
-              <strong>
-                {title}
-                {value === 'cloudflare' && <span className="recommended">VARSAYILAN</span>}
-              </strong>
-              {description && <small>{description}</small>}
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <p className="fine-print">Açıkken Pi-hole/NextDNS gibi DNS ayarlarınız atlanır.</p>
-      <p className="fine-print">
-        Sorgular şifreli DoH ile seçilen sağlayıcıya gider. Ulaşılamazsa düz UDP, o da olmazsa
-        ağınızın DNS’i kullanılır.
+      </div>
+      <label className="field">
+        DNS koruması
+        <select
+          value={settings?.dns ?? 'cloudflare'}
+          disabled={locked}
+          onChange={(event) =>
+            !locked && onChange({ ...settings, dns: event.target.value as DnsProvider })
+          }
+        >
+          {providers.map(([value, title]) => (
+            <option key={value} value={value}>
+              {title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="note">
+        {settings?.dns === 'off'
+          ? 'Sorgular ağının DNS’ine gider; zehirli yanıtlar düzeltilmez.'
+          : 'Açıkken Pi-hole veya NextDNS gibi DNS ayarların atlanır.'}
       </p>
     </>
   );

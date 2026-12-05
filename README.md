@@ -6,8 +6,8 @@ Sıfırdan yazılan bir DPI bypass uygulaması. GoodbyeDPI referans alınarak ge
 
 ## Bu sürüm
 
-- Türkçe masaüstü arayüzü: bağlantı, ayarlar, etkinlik, gizlilik, kurulum rehberi. Ayrı bir web sitesi yoktur.
-- Saf siyah zemin, üst gezinme ve yerel Inter yazı tipiyle masaüstü arayüzü. Etkileşimli CSS 3D parçacık görseli ve 320 ms sayfa geçişleri. Sürekli animasyon, WebGL döngüsü veya animasyon kütüphanesi yoktur; Windows hareketleri azalt tercihi ve oturumluk hareket anahtarı desteklenir. [Tasarım notları](docs/INTERFACE-DESIGN.md).
+- Türkçe masaüstü arayüzü: tek ana ekran, aynı pencerede açılan Ayarlar sayfası ve kurulum rehberi. Ayrı bir web sitesi yoktur.
+- 360 × 600'lük kompakt pencere: logo düğmesi, durum sözcüğü, üç satırlık durum listesi ve tek uyarı satırı. Saf siyah zemin ve yerel Inter yazı tipi. Hareket yalnız kullanıcı eylemine ya da durum değişikliğine yanıt verir; Windows'ta animasyonlar kapalıysa geçişler anında olur. [Tasarım notları](docs/INTERFACE-DESIGN.md).
 - Gerçek Windows hizmetinden durum, bölünen/işlenen paket sayısı, hata sayısı ve çalışma süresi.
 - Başlat/durdur ve dört TCP bölme profili: SNI içi, TLS kayıt başlığı ve iki ters sıralı seçenek.
 - İsteğe bağlı, sınırlandırılmış ilk TLS kaydı TCP yeniden birleştirmesi; sahte ClientHello ve elle seçilen TTL / IPv6 Hop Limit. Yeni seçenekler varsayılan kapalıdır.
@@ -85,7 +85,7 @@ Son Rust testi için önce `scripts/fetch-driver.ps1` çalışmalıdır. Test ya
 
 Paketler yalnızca çalışma belleğinde işlenir. Hedef adres/alan adı/paket içeriği olay listesine veya kalıcı dosyaya yazılmaz. Arayüzde son 50 durum olayı bellektedir. Windows crash dump/pagefile veya yönetici yetkili bir süreçten gizlilik garantisi verilmez. Kalıcı motor ayarları korumalı HKLM hizmet anahtarında tutulur.
 
-Varsayılan filtre TLS başlangıç adaylarını sürücü seviyesinde seçer; sıradan TLS veri paketleri kullanıcı alanına kopyalanmaz. TCP yeniden birleştirme açılırsa devam parçaları için giden TCP/443 veri paketleri de yakalanır; CPU maliyeti artabilir. Yeniden kullanılan çıktı tamponları, sınırlı akış tamponları ve atomik sayaçlar vardır. Oluşturulan segmentlerin checksum’ları ikinci kez hesaplanmaz. Arayüz görünürken durum sorgusu 2,5 saniyede bir yapılır; sorgular çakışmaz, gizli sayfa sorgulamaz. 3D model durum sayaçlarından bağımsızdır ve yalnızca kullanıcı etkileşiminde hareket eder. Tam ClientHello yolunda, sahte modlar dahil, paket başına ek heap tahsisi olmadığı test edilmiştir. Parçalı kayıtların saklanması sınırlı ek tahsis gerektirir. CPU mikro ölçümünün yöntemi ve sonuçları: [docs/ENGINE-PERFORMANCE.md](docs/ENGINE-PERFORMANCE.md). Bu sonuçlar ağ kapasitesi veya rakiplere karşı üstünlük değildir. Test planı: [docs/VALIDATION.md](docs/VALIDATION.md). Hizmet güven sınırları: [docs/SERVICE-SECURITY.md](docs/SERVICE-SECURITY.md).
+Varsayılan filtre TLS başlangıç adaylarını sürücü seviyesinde seçer; sıradan TLS veri paketleri kullanıcı alanına kopyalanmaz. TCP yeniden birleştirme açılırsa devam parçaları için giden TCP/443 veri paketleri de yakalanır; CPU maliyeti artabilir. Yeniden kullanılan çıktı tamponları, sınırlı akış tamponları ve atomik sayaçlar vardır. Oluşturulan segmentlerin checksum’ları ikinci kez hesaplanmaz. Arayüz görünürken durum sorgusu 2,5 saniyede bir yapılır; sorgular çakışmaz, gizli sayfa sorgulamaz. Tam ClientHello yolunda, sahte modlar dahil, paket başına ek heap tahsisi olmadığı test edilmiştir. Parçalı kayıtların saklanması sınırlı ek tahsis gerektirir. CPU mikro ölçümünün yöntemi ve sonuçları: [docs/ENGINE-PERFORMANCE.md](docs/ENGINE-PERFORMANCE.md). Bu sonuçlar ağ kapasitesi veya rakiplere karşı üstünlük değildir. Test planı: [docs/VALIDATION.md](docs/VALIDATION.md). Hizmet güven sınırları: [docs/SERVICE-SECURITY.md](docs/SERVICE-SECURITY.md).
 
 ## Kaldırma
 

@@ -1,5 +1,4 @@
 import { type Profile } from './bridge';
-import { Icon } from './Icons';
 
 export function AdvancedSettings({
   profile,
@@ -12,21 +11,17 @@ export function AdvancedSettings({
 }) {
   const locked = disabled || !profile;
   return (
-    <section className="content-panel">
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">03 / GELİŞMİŞ MOTOR</span>
-          <h2>Elle profil</h2>
-        </div>
-        <Icon name="code" />
-      </div>
-      <p className="fine-print">Bu ayarlar yalnızca Elle yönteminde kullanılır.</p>
+    <>
       <fieldset disabled={locked}>
         <legend className="sr-only">Bölme konumu</legend>
         {(
           [
             ['record1', 'TLS başlığı · 1 bayt', 'İlk segmentin ilk baytı ayrı gönderilir.'],
-            ['record2', 'TLS başlığı · 2 bayt', 'İlk segmentin ilk iki baytı ayrı gönderilir.'],
+            [
+              'record2',
+              'TLS başlığı · 2 bayt (önerilen)',
+              'İlk segmentin ilk iki baytı ayrı gönderilir.',
+            ],
             [
               'sni',
               'SNI ortası',
@@ -34,7 +29,7 @@ export function AdvancedSettings({
             ],
           ] as const
         ).map(([value, title, description]) => (
-          <label className="profile-option" key={value}>
+          <label className="option" key={value}>
             <input
               type="radio"
               name="splitAt"
@@ -42,10 +37,7 @@ export function AdvancedSettings({
               onChange={() => !locked && profile && onChange({ ...profile, splitAt: value })}
             />
             <span>
-              <strong>
-                {title}
-                {value === 'record2' && <span className="recommended">ÖNERİLEN</span>}
-              </strong>
+              <strong>{title}</strong>
               <small>{description}</small>
             </span>
           </label>
@@ -59,7 +51,7 @@ export function AdvancedSettings({
             ['reverse', 'Ters sıra', 'Sonraki parça önce gönderilir.'],
           ] as const
         ).map(([value, title, description]) => (
-          <label className="profile-option" key={value}>
+          <label className="option" key={value}>
             <input
               type="radio"
               name="order"
@@ -73,7 +65,7 @@ export function AdvancedSettings({
           </label>
         ))}
       </fieldset>
-      <label className={`toggle-row ${locked ? 'unavailable' : ''}`}>
+      <label className="switch-row">
         <span>
           <strong>TCP yeniden birleştirme</strong>
           <small>
@@ -83,6 +75,7 @@ export function AdvancedSettings({
         <input
           type="checkbox"
           role="switch"
+          className="switch"
           aria-label="TCP yeniden birleştirme"
           checked={profile?.tcpReassembly ?? false}
           disabled={locked}
@@ -90,11 +83,8 @@ export function AdvancedSettings({
             !locked && profile && onChange({ ...profile, tcpReassembly: event.target.checked })
           }
         />
-        <span className="switch-track" aria-hidden="true">
-          <span />
-        </span>
       </label>
-      <p className="fine-print">
+      <p className="note">
         Bu modda giden TCP/443 veri paketleri motordan geçer; CPU maliyeti artabilir. Tamamlanamayan
         başlangıçlar ilk segmentten bölünerek iletilir.
       </p>
@@ -125,7 +115,7 @@ export function AdvancedSettings({
             ],
           ] as const
         ).map(([value, title, description]) => (
-          <label className="profile-option" key={value}>
+          <label className="option" key={value}>
             <input
               type="radio"
               name="fakeMode"
@@ -139,7 +129,7 @@ export function AdvancedSettings({
           </label>
         ))}
       </fieldset>
-      <label className="ttl-row">
+      <label className="field">
         <span>
           <strong>Sahte paket TTL değeri</strong>
           <small>Gerçek paketlerin TTL değeri değişmez.</small>
@@ -161,16 +151,16 @@ export function AdvancedSettings({
           ))}
         </select>
       </label>
-      <p className="fine-print">
+      <p className="note">
         Checksum modları deneyseldir: yönlendirici checksum’u düzeltirse bağlantı bozulabilir. Sorun
         halinde sahte paketi kapatın.
       </p>
-      <p className="fine-print">
+      <p className="note">
         Sahte içerik sabit bir örnek alan adı kullanır; gerçek SNI kopyalanmaz. Tekrarlanan
         başlangıçlar 5 saniye boyunca bastırılır; saniyelik bütçe 1024 pakettir. TTL elle seçilir;
         doğru değer ağ yoluna bağlıdır ve erişim başarısı garanti edilmez. Değişiklikler motor
         çalışırken hemen uygulanır.
       </p>
-    </section>
+    </>
   );
 }

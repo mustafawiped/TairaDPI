@@ -3,11 +3,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { call, desktop, errorText, type Settings, type Snapshot } from './bridge';
 
 export type Entry = { id: number; time: Date; message: string; kind: 'info' | 'success' | 'error' };
+export type Pending = 'start' | 'stop' | 'settings' | 'login' | null;
+const PENDING_BY_COMMAND: Record<string, Exclude<Pending, null>> = {
+  start_engine: 'start',
+  stop_engine: 'stop',
+  save_settings: 'settings',
+  set_launch_at_login: 'login',
+};
 export function useEngine() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Pending>(null);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [loginKnown, setLoginKnown] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -105,6 +113,7 @@ export function useEngine() {
     operation.current = true;
     generation.current++;
     setBusy(true);
+    setPending(PENDING_BY_COMMAND[command] ?? null);
     setActionError(null);
     try {
       if (command === 'set_launch_at_login') {
@@ -121,6 +130,7 @@ export function useEngine() {
     } finally {
       operation.current = false;
       setBusy(false);
+      setPending(null);
       await refresh();
     }
   };
@@ -130,6 +140,7 @@ export function useEngine() {
     connectionError,
     actionError,
     busy,
+    pending,
     launchAtLogin,
     loginKnown,
     entries,
@@ -149,3 +160,4 @@ export function useEngine() {
     dismissError: () => setActionError(null),
   };
 }
+export type Engine = ReturnType<typeof useEngine>;

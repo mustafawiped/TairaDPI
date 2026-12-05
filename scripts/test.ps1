@@ -12,7 +12,7 @@ try {
     cargo test --locked -p taira-engine -p taira-dns -- --ignored
     if ($LASTEXITCODE) { throw 'WinDivert kullanıcı alanı testi başarısız.' }
     npm run test:frontend
-    if ($LASTEXITCODE) { throw 'Arayüz durum/hareket testleri başarısız.' }
+    if ($LASTEXITCODE) { throw 'Arayüz testleri başarısız.' }
     npm run build
     if ($LASTEXITCODE) { throw 'Arayüz derlemesi başarısız.' }
 } finally { Pop-Location }
