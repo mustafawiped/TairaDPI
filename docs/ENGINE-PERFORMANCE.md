@@ -11,7 +11,8 @@ Bu belge paket ayrıştırma ve bölme motorunun tekrarlanabilir mikro ölçüm�
 - SNI metne dönüştürülmez; ayrıştırıcı yalnızca bölme ofseti üretir. Alan adı, IP adresi ve paket içeriği günlük veya geçmiş olarak tutulmaz. Ham paket baytları yeniden kullanılan tamponlarda geçici olarak bulunur.
 - Çıktı kapasiteleri önceden ayrıldığında bölme yolunda ek heap tahsisi yoktur. İşçi biterken `zeroize` tamponların tüm kapasitesini temizler. İşletim sistemi sayfalaması, zorla süreç sonlandırma veya sistem çökmesi için tam bellek gizliliği garantisi verilmez.
 - TCP sıra numarası, FIN/PSH/CWR bayrakları, IPv4 uzunluğu/kimliği ve IPv4/TCP sağlama toplamları yeniden hesaplanır. Sağlama toplamı döngüsü tam 16 bit çiftler üzerinde çalışır; tek kalan bayt ayrı işlenir. WinDivert gönderiminde aynı sağlama toplamı ikinci kez hesaplanmaz.
-- Çekirdek kuyruğu 2.048 paket, 4 MiB ve 512 ms ile sınırlandırılır. Durdurmada yeni yakalama kapanır ve bekleyen paketler değiştirilmeden geri verilir. İşlem hatasında yakalama kapatılır; hatasız bağlantı devamı garantisi yoktur.
+- Çekirdek kuyruğu 2.048 paket, 4 MiB ve 512 ms ile sınırlandırılır. Durdurmada yeni yakalama kapanır ve bekleyen paketler değiştirilmeden geri verilir. İşlem hatasında yakalama kapatılır; hatasız bağlantı devamı garantisi yoktur. Başarısız sürücü I/O'sunun çekirdek düzeyinde takılıp kalması sahada henüz denenmedi.
+- Arayüz görünürken durumu 2,5 saniyede bir sorar. Sorgular çakışmaz; pencere gizliyken sorgu yapılmaz.
 - DLL ve sürücü SHA-256 değerleri doğrulanır. Doğrulanan dosyalar DLL ömrü boyunca yazma/silme/yeniden adlandırmaya kapalı paylaşım kipinde açık tutulur; son dosya bileşenindeki reparse point reddedilir. Üst dizin güvenliği kurulumun Windows ACL korumasına dayanır.
 
 TLS üst sınırı ve ClientHello yapısı [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1), alım/gönderim ve kuyruk davranışı [WinDivert 2.2 belgesi](https://reqrypt.org/windivert-doc.html) ile karşılaştırıldı.

@@ -24,13 +24,13 @@ Protokol: little-endian u32 uzunluk + en fazla 4096 bayt JSON. Sürüm alanı, k
 
 ## Paket doğruluğu
 
-Saf Rust ayrıştırıcı uzunlukları doğrular, SNI alanını yalnızca bir aralık olarak kullanır. Bölme payload baytlarını değiştirmez. İkinci TCP sıra numarası wrapping aritmetiğiyle ilerletilir; FIN/PSH son segmente, CWR ilk segmente aittir. IPv4 ID ve IP uzunlukları ayarlanır. IPv4 ve TCP pseudo-header checksum’ları yeniden hesaplanır. IP seçenekleri, TCP authentication seçenekleri ve desteklenmeyen paket biçimleri bölünmez.
+Saf Rust ayrıştırıcı uzunlukları doğrular, SNI alanını yalnızca bir aralık olarak kullanır. Bölme payload baytlarını değiştirmez. İkinci TCP sıra numarası wrapping aritmetiğiyle ilerletilir; FIN/PSH son segmente, CWR ilk segmente aittir. IPv4 ID ve IP uzunlukları ayarlanır. IPv4 ve TCP pseudo-header checksum’ları yeniden hesaplanır. IPv4 seçenekleri, IP parçaları, IPv6 uzantı başlıkları ve jumbogramlar, TCP MD5/AO seçenekleri, SYN/RST/URG bayraklı paketler ve tanınmayan başlangıçlar bölünmeden, değiştirilmeden iletilir.
 
 Windows ABI kodu `windivert.rs` içinde sınırlandırılmıştır. Overlapped alımda tamponlar ve OVERLAPPED yapısı işlem tamamlanana kadar sabit adreste yaşar; iptalde CancelIoEx ardından tamamlanma beklenir. Address yapısı 80 bayt ve 8 hizalıdır. Shutdown ve close mutex ile serileştirilir. Controller yalnızca receive shutdown yapar; kapanmayı paket iş parçacığı yapar. Panic yakalandığında tanıtıcı kapanır. Kontrol komutları tek pipe işlemi üzerinden sıralanır.
 
 ## Gizlilik sınırı
 
-TairaDPI uzaktaki bir sunucuya trafik taşımaz, TLS’i sonlandırmaz, CA sertifikası eklemez. SNI ve paket baytları işleme tamponlarında geçici olarak bulunur. Bunlar disk günlüğüne yazılmaz; işlem belleği/pagefile/crash dump yöneticiye karşı korunmaz. Log listesi yalnızca sabit durum mesajları ve sayılardan oluşur.
+TairaDPI uzaktaki bir sunucuya trafik taşımaz, TLS’i sonlandırmaz, CA sertifikası eklemez. SNI ve paket baytları işleme tamponlarında geçici olarak bulunur. Bunlar disk günlüğüne yazılmaz; işlem belleği/pagefile/crash dump yöneticiye karşı korunmaz. Log listesi yalnızca sabit durum mesajları ve sayılardan oluşur; arayüz son 50 olayı yalnız bellekte tutar. Kalıcı motor ayarları korumalı HKLM hizmet anahtarındadır.
 
 ## Neden bunlar ilk sürümde yok?
 
