@@ -1,7 +1,7 @@
 {
   "name": "tairadpi",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -10,6 +10,7 @@
     "tauri": "tauri",
     "desktop": "tauri dev",
     "desktop:build": "tauri build --no-bundle",
+    "desktop:installer": "tauri build --bundles nsis --config src-tauri/tauri.installer.conf.json",
     "test": "pwsh -NoProfile -File scripts/test.ps1",
     "test:frontend": "vitest run",
     "format": "prettier --write src vite.config.ts src-tauri/*.json src-tauri/capabilities/*.json"

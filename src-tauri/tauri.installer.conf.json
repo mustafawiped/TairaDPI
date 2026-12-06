@@ -1,0 +1,24 @@
+{
+  "bundle": {
+    "active": true,
+    "publisher": "TairaDPI",
+    "resources": {
+      "../target/release/taira-service.exe": "taira-service.exe",
+      "../vendor/windivert/WinDivert.dll": "WinDivert.dll",
+      "../vendor/windivert/WinDivert64.sys": "WinDivert64.sys",
+      "../vendor/windivert/LICENSE": "LICENSE",
+      "../LICENSE": "TAIRADPI-LICENSE",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+      "../public/fonts/Inter-LICENSE.txt": "INTER-LICENSE.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["Turkish"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    }
+  }
+}

@@ -26,3 +26,11 @@ The desktop interface embeds the unmodified Inter variable font by Rasmus Anders
 The exact JavaScript dependency tree is recorded in `package-lock.json`; Rust dependencies are recorded in `Cargo.lock`. Tauri, React, Vite, Tokio, windows-service, windows-sys, serde, libloading and other dependencies retain their own licenses. Produce a complete license inventory/SBOM before distributing a public installer. The current output is a local development alpha.
 
 The DNS guard (`crates/dns`) links these Rust crates, each pinned in `Cargo.lock` and licensed as declared in its own `Cargo.toml`: h2 0.4.21 (MIT), ring 0.17.14 (Apache-2.0 AND ISC), rustls 0.23.48 (Apache-2.0 OR ISC OR MIT), rustls-pki-types 1.16.0 (MIT OR Apache-2.0), rustls-webpki 0.103.17 (ISC), subtle 2.6.1 (BSD-3-Clause), tokio-rustls 0.26.6 (MIT OR Apache-2.0), untrusted 0.9.0 (ISC) and webpki-roots 1.0.12 (CDLA-Permissive-2.0). rustls is built with the ring provider only; aws-lc-rs is not compiled.
+
+## Windows installer
+
+`TairaDPI_<version>_x64-setup.exe` is built by the Tauri bundler with NSIS. The installer stub and its plug-ins are part of that file:
+
+- NSIS (Nullsoft Scriptable Install System): Copyright (C) 1999-2025 Contributors. Licensed under the zlib/libpng license; the LZMA compression module is licensed under the Common Public License version 1.0. https://nsis.sourceforge.io
+- nsis_tauri_utils plug-in: MIT or Apache-2.0. https://github.com/tauri-apps/nsis-tauri-utils
+- Tauri NSIS installer template: MIT or Apache-2.0, as part of the Tauri bundler. https://github.com/tauri-apps/tauri

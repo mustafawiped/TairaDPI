@@ -3509,7 +3509,7 @@ dependencies = [
 
 [[package]]
 name = "taira-dns"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytes",
  "h2",
@@ -3526,7 +3526,7 @@ dependencies = [
 
 [[package]]
 name = "taira-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libloading 0.8.9",
  "proptest",
@@ -3538,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "taira-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3549,7 +3549,7 @@ dependencies = [
 
 [[package]]
 name = "taira-service"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "taira-dns",
@@ -3563,7 +3563,7 @@ dependencies = [
 
 [[package]]
 name = "tairadpi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "taira-protocol",

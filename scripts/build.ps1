@@ -8,10 +8,11 @@ try {
     if (-not (Test-Path -LiteralPath 'node_modules')) { npm ci; if ($LASTEXITCODE) { throw 'npm ci başarısız.' } }
     & "$PSScriptRoot\fetch-driver.ps1"
     if (-not $SkipTests) { & "$PSScriptRoot\test.ps1" }
+    $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
     cargo build --locked --release -p taira-service
     if ($LASTEXITCODE) { throw 'Windows hizmeti derlenemedi.' }
-    npm run desktop:build
-    if ($LASTEXITCODE) { throw 'Masaüstü uygulaması derlenemedi.' }
+    npm run desktop:installer
+    if ($LASTEXITCODE) { throw 'Masaüstü uygulaması ve kurulum dosyası derlenemedi.' }
     $out = Join-Path $repo '.artifacts\release'
     if ((Test-Path -LiteralPath $out) -and ((Get-Item -LiteralPath $out).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Release klasörü bir bağlantı; paketleme durduruldu.' }
     New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -24,10 +25,12 @@ try {
     $docsOut = Join-Path $out 'docs'
     if ((Test-Path -LiteralPath $docsOut) -and ((Get-Item -LiteralPath $docsOut).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Release docs klasörü bir bağlantı; paketleme durduruldu.' }
     New-Item -ItemType Directory -Path $docsOut -Force | Out-Null
-    $docs = @('ARCHITECTURE.md','VALIDATION.md','ENGINE-PERFORMANCE.md','SERVICE-SECURITY.md','ADVANCED-ENGINE.md','LIVE-TEST-2026-09-17.md','GOODBYEDPI-RESEARCH.md','LIVE-TEST-0.3.md','INTERFACE-DESIGN.md')
+    $docs = @('ARCHITECTURE.md','VALIDATION.md','ENGINE-PERFORMANCE.md','SERVICE-SECURITY.md','ADVANCED-ENGINE.md','LIVE-TEST-2026-09-17.md','GOODBYEDPI-RESEARCH.md','LIVE-TEST-0.3.md','LIVE-TEST-0.4.md','INTERFACE-DESIGN.md')
     foreach ($name in $docs) { Copy-Item -LiteralPath (Join-Path $repo "docs\$name") -Destination $docsOut -Force }
-    $instructions = @'
-TairaDPI 0.3.0 — Windows 10/11 x64 masaüstü önizlemesi
+    $instructions = @"
+TairaDPI $version — Windows 10/11 x64 masaüstü önizlemesi
+Önerilen kurulum: TairaDPI_${version}_x64-setup.exe dosyasını çalıştırın.
+Bu klasör elle kurulum içindir.
 
 1. Paketi kalıcı bir klasöre çıkartın. WebView2 Runtime gereklidir.
 2. Bu klasörde yönetici PowerShell açıp .\install-service.ps1 çalıştırın.
@@ -55,15 +58,24 @@ GoodbyeDPI'ye karşı performans üstünlüğü henüz ölçülüp kanıtlanmad�
 
 SHA256SUMS.txt, bu paketin dosyalarının SHA-256 özetlerini içerir.
 Bu liste yayıncı kimliği veya kod imzası yerine geçmez.
-'@
+"@
     Set-Content -LiteralPath (Join-Path $out 'BASLANGIC.txt') -Value $instructions -Encoding utf8
     $files = @('taira-service.exe','tairadpi.exe','WinDivert.dll','WinDivert64.sys','LICENSE','TAIRADPI-LICENSE','INTER-LICENSE.txt','README.md','THIRD_PARTY_NOTICES.md','install-service.ps1','uninstall-service.ps1','update-service.ps1','service-update-files.ps1','BASLANGIC.txt')
     $hashedFiles = $files + @($docs | ForEach-Object { "docs/$_" })
     $checksums = foreach ($name in $hashedFiles) { '{0}  {1}' -f (Get-FileHash -LiteralPath (Join-Path $out $name) -Algorithm SHA256).Hash.ToLowerInvariant(), $name }
     Set-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt') -Value $checksums -Encoding ascii
-    $archive = Join-Path $repo '.artifacts\TairaDPI-0.3.0-windows-x64.zip'
+    $archive = Join-Path $repo ".artifacts\TairaDPI-$version-windows-x64.zip"
     $archiveFiles = @($files | ForEach-Object { Join-Path $out $_ }) + (Join-Path $out 'SHA256SUMS.txt') + $docsOut
     Compress-Archive -LiteralPath $archiveFiles -DestinationPath $archive -Force
+    $setupName = "TairaDPI_${version}_x64-setup.exe"
+    $setup = Join-Path $repo ".artifacts\$setupName"
+    Copy-Item -LiteralPath (Join-Path $repo "target\release\bundle\nsis\$setupName") -Destination $setup -Force
+    $releaseSums = foreach ($path in @($setup, $archive)) { '{0}  {1}' -f (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $path) }
+    $releaseSumsPath = Join-Path $repo '.artifacts\SHA256SUMS.txt'
+    # LF line ends: sha256sum -c (Linux, Git Bash) reads a CR as part of the file name.
+    [IO.File]::WriteAllText($releaseSumsPath, (($releaseSums -join "`n") + "`n"), [Text.Encoding]::ASCII)
+    Write-Host "Kurulum dosyası: $setup"
+    Write-Host "Yayın özetleri: $releaseSumsPath"
     Write-Host "Derleme hazır: $out"
     Write-Host "Taşınabilir paket: $archive"
     Write-Host 'Hizmet kurulumu: yönetici PowerShell ile .artifacts\release\install-service.ps1'
