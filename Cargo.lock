@@ -3528,8 +3528,10 @@ dependencies = [
 name = "taira-engine"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "libloading 0.8.9",
  "proptest",
+ "serde_json",
  "sha2",
  "taira-protocol",
  "windows-sys 0.61.2",

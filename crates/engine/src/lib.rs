@@ -1,12 +1,24 @@
-//! Safe, allocation-free packet planning; the small WinDivert boundary is Windows-only.
+//! Safe, allocation-free packet planning. The capture boundary is per platform: WinDivert on
+//! Windows, NFQUEUE with raw-socket injection on Linux.
 use taira_protocol::Phase;
 
 #[cfg(windows)]
 pub mod divert;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod packet;
 pub mod stream;
 #[cfg(windows)]
 pub mod windivert;
+
+/// The capture handle the DNS guard uses, with the same interface on both platforms.
+#[cfg(target_os = "linux")]
+pub use linux::divert;
+/// The packet engine for this platform.
+#[cfg(target_os = "linux")]
+pub use linux::Engine;
+#[cfg(windows)]
+pub use windivert::Engine;
 
 /// Engine state and counters. The service adds its settings and DNS state to build
 /// the IPC snapshot.
