@@ -27,6 +27,10 @@ The exact JavaScript dependency tree is recorded in `package-lock.json`; Rust de
 
 The DNS guard (`crates/dns`) links these Rust crates, each pinned in `Cargo.lock` and licensed as declared in its own `Cargo.toml`: h2 0.4.21 (MIT), ring 0.17.14 (Apache-2.0 AND ISC), rustls 0.23.48 (Apache-2.0 OR ISC OR MIT), rustls-pki-types 1.16.0 (MIT OR Apache-2.0), rustls-webpki 0.103.17 (ISC), subtle 2.6.1 (BSD-3-Clause), tokio-rustls 0.26.6 (MIT OR Apache-2.0), untrusted 0.9.0 (ISC) and webpki-roots 1.0.12 (CDLA-Permissive-2.0). rustls is built with the ring provider only; aws-lc-rs is not compiled.
 
+## Linux build
+
+The Linux build does not use WinDivert. It talks to the kernel's NFQUEUE and raw sockets directly and links the libc crate 0.2 (MIT OR Apache-2.0). At run time it calls the system's own `nft` or `iptables`/`ip6tables` tools as separate processes; they are not shipped. The desktop interface links the system's WebKitGTK, GTK and related libraries (LGPL and other licenses of the distribution) dynamically; they are not bundled in the Linux archive.
+
 ## Windows installer
 
 `TairaDPI_<version>_x64-setup.exe` is built by the Tauri bundler with NSIS. The installer stub and its plug-ins are part of that file:

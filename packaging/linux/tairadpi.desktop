@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TairaDPI
+GenericName=DPI aşma aracı
+Comment=Yerel DPI aşma aracı
+Exec=tairadpi
+Icon=tairadpi
+Terminal=false
+Categories=Network;
+StartupWMClass=tairadpi
