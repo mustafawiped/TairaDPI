@@ -19,5 +19,9 @@ taira-engine = { path = "../engine" }
 libloading = "0.8"
 windows-sys = { workspace = true, features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+taira-engine = { path = "../engine" }
+libc = "0.2"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

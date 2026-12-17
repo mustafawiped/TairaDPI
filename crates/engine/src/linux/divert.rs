@@ -49,11 +49,14 @@ impl Divert {
     }
 
     /// Sends `packet` along `route`. A captured route accepts the original, which must be
-    /// unchanged; an inbound route injects `packet` towards this host and drops the original.
+    /// unchanged; an inbound route fills the checksums of the UDP answer `packet`, injects it
+    /// towards this host and drops the original.
     pub fn send(&self, packet: &mut [u8], route: &Route) -> bool {
         if route.inbound {
             // No interface binding: a packet to a local address is delivered through loopback.
-            if !self.injector.borrow_mut().send(packet, 0, 0) {
+            if !crate::packet::fill_udp_checksums(packet)
+                || !self.injector.borrow_mut().send(packet, 0, 0)
+            {
                 return false;
             }
             self.queue.borrow_mut().verdict(route.id, Verdict::Drop);

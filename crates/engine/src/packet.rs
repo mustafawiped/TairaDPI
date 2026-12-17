@@ -428,6 +428,37 @@ fn checksum(mut value: u32) -> u16 {
     }
     !(value as u16)
 }
+/// Fills the IPv4 header checksum and the UDP checksum of an IPv4 or IPv6 UDP packet with
+/// a 20-byte IPv4 header or a 40-byte IPv6 header. False for anything else. Linux injects DNS
+/// answers through a raw socket, which (unlike WinDivert's send) fills no UDP checksum.
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) fn fill_udp_checksums(packet: &mut [u8]) -> bool {
+    const UDP: u8 = 17;
+    let (header, pseudo) = match packet.first().copied() {
+        Some(0x45) if packet.len() >= 28 && packet[9] == UDP => {
+            packet[10..12].fill(0);
+            let value = checksum(sum(&packet[..20]));
+            packet[10..12].copy_from_slice(&value.to_be_bytes());
+            (20, sum(&packet[12..20]))
+        }
+        Some(byte) if byte >> 4 == 6 && packet.len() >= 48 && packet[6] == UDP => {
+            (40, sum(&packet[8..40]))
+        }
+        _ => return false,
+    };
+    let length = packet.len() - header;
+    if u16::from_be_bytes([packet[header + 4], packet[header + 5]]) as usize != length {
+        return false;
+    }
+    packet[header + 6..header + 8].fill(0);
+    let mut value = checksum(pseudo + length as u32 + u32::from(UDP) + sum(&packet[header..]));
+    // A computed zero is sent as all ones; zero means "no checksum" (RFC 768).
+    if value == 0 {
+        value = 0xffff;
+    }
+    packet[header + 6..header + 8].copy_from_slice(&value.to_be_bytes());
+    true
+}
 fn finish(packet: &mut [u8], meta: Layout) {
     let len = packet.len();
     let tcp_len = (len - meta.tcp) as u32;
@@ -451,6 +482,34 @@ pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
     use taira_protocol::SplitAt;
+
+    #[test]
+    fn udp_checksums_fold_to_all_ones_for_ipv4_and_ipv6() {
+        let mut v4 = vec![0x45, 0, 0, 33, 0, 0, 0, 0, 64, 17, 0xaa, 0xbb];
+        v4.extend([192, 0, 2, 1, 192, 0, 2, 10]);
+        v4.extend([
+            0, 53, 0xc3, 0x50, 0, 13, 0xff, 0xff, b'h', b'e', b'l', b'l', b'o',
+        ]);
+        assert!(fill_udp_checksums(&mut v4));
+        assert_eq!(checksum(sum(&v4[..20])), 0);
+        let pseudo = sum(&v4[12..20]) + 13 + 17;
+        assert_eq!(checksum(pseudo + sum(&v4[20..])), 0);
+        let mut v6 = vec![0x60, 0, 0, 0, 0, 9, 17, 64];
+        v6.extend([0x20, 0x01, 0x0d, 0xb8].iter().chain(&[0; 11]).chain(&[1]));
+        v6.extend([0xfe, 0x80].iter().chain(&[0; 13]).chain(&[2]));
+        v6.extend([0, 53, 0xc3, 0x50, 0, 9, 0, 0, b'x']);
+        assert!(fill_udp_checksums(&mut v6));
+        let pseudo = sum(&v6[8..40]) + 9 + 17;
+        assert_eq!(checksum(pseudo + sum(&v6[40..])), 0);
+        assert_ne!(&v6[46..48], &[0, 0]);
+        // A wrong UDP length or another protocol is refused.
+        let mut wrong = v4.clone();
+        wrong[25] = 14;
+        assert!(!fill_udp_checksums(&mut wrong));
+        let mut tcp = v4.clone();
+        tcp[9] = 6;
+        assert!(!fill_udp_checksums(&mut tcp));
+    }
 
     #[test]
     fn fake_has_independent_valid_hello_and_preserves_real_packet() {

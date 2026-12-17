@@ -1,4 +1,4 @@
-//! DNS protection. On Windows the [`Guard`] captures outbound UDP/53 queries, resolves them over
+//! DNS protection. On Windows and Linux the [`Guard`] captures outbound UDP/53 queries, resolves them over
 //! DoH (plain UDP to the same provider as the fallback) and injects the answers back; a query
 //! that cannot be resolved goes on untouched. The building blocks need no driver: message
 //! parsing, UDP/IP packets, a bounded answer cache, and the upstreams with the resolution policy
@@ -7,6 +7,9 @@ pub mod cache;
 mod capture;
 mod doh;
 #[cfg(windows)]
+mod flush;
+#[cfg(target_os = "linux")]
+#[path = "flush_linux.rs"]
 mod flush;
 mod interfaces;
 pub mod message;
@@ -18,7 +21,7 @@ pub mod upstream;
 #[cfg(test)]
 mod test_support;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use crate::{
     capture::{Job, Shared, Verdict},
     flush::flush_resolver_cache,
@@ -26,17 +29,17 @@ use crate::{
     resolver::{Network, Outcome, PassReason, Resolver},
     upstream::LocalPorts,
 };
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::{
     path::Path,
     sync::{atomic::Ordering, mpsc, Arc},
     thread::{self, JoinHandle},
 };
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use taira_engine::divert::{Divert, Signal};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use taira_protocol::{DnsProvider, DnsState, DnsStatus};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use tokio::runtime::Runtime;
 
 /// The outbound DNS-over-UDP packets the guard captures.
@@ -44,21 +47,21 @@ pub const DNS_FILTER: &str =
     "outbound and !loopback and !impostor and !fragment and udp and udp.DstPort == 53";
 
 /// Jobs the resolver thread may have waiting; when it is full a query goes on untouched.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const JOB_QUEUE: usize = 256;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const THREAD_FAILED: &str = "İş parçacığı başlatılamadı.";
 
 /// DNS protection while it lives. A capture thread owns the WinDivert handle and a resolver
 /// thread answers its queries; stopping or dropping the guard ends both.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub struct Guard {
     shared: Arc<Shared>,
     /// The capture and resolver threads; `None` once stopped.
     threads: Option<(JoinHandle<()>, JoinHandle<()>)>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Guard {
     /// Captures DNS with the verified WinDivert files in `directory` and answers it from
     /// `provider`. Then the Windows DNS cache is flushed, so cached names are looked up again.
@@ -72,7 +75,14 @@ impl Guard {
 
     /// Opens the handle, then starts the resolver and capture threads in state `Protected`.
     fn launch(directory: &Path, provider: DnsProvider) -> Result<Self, String> {
+        #[cfg(windows)]
         let divert = Divert::open(directory, DNS_FILTER)?;
+        // Linux captures the same packets with an NFQUEUE rule; there are no driver files.
+        #[cfg(target_os = "linux")]
+        let divert = {
+            let _ = directory;
+            Divert::open_dns()?
+        };
         let shared = Arc::new(Shared::new(Signal::new()?));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -146,14 +156,14 @@ impl Guard {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Drop for Guard {
     fn drop(&mut self) {
         self.halt();
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>, String> {
     thread::Builder::new()
         .name(name.into())
@@ -164,7 +174,7 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> Result<JoinHandle<
 /// The resolver thread's body: a task per job on a single-threaded runtime. Each verdict goes
 /// back over `verdicts`, and the signal wakes the capture loop for it. When the capture thread
 /// drops the job sender the loop ends, and the runtime drops the jobs still in flight.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn resolve_jobs(
     runtime: Runtime,
     resolver: Resolver<Network>,

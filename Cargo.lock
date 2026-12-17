@@ -3514,6 +3514,7 @@ dependencies = [
  "bytes",
  "h2",
  "http",
+ "libc",
  "libloading 0.8.9",
  "rustls",
  "taira-engine",
