@@ -3569,6 +3569,7 @@ dependencies = [
 name = "tairadpi"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "serde",
  "taira-protocol",
  "tauri",
