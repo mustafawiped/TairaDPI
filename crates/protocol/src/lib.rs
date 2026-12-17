@@ -5,6 +5,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 pub const VERSION: u32 = 3;
 pub const SERVICE_NAME: &str = "TairaDPI";
 pub const PIPE_NAME: &str = r"\\.\pipe\TairaDPI.v3";
+/// The Linux service's control socket. Its directory belongs to root, and the service gives
+/// the socket to the installing user alone.
+pub const SOCKET_PATH: &str = "/run/tairadpi/control.sock";
 pub const MAX_FRAME: usize = 4096;
 // FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE.
 // FILE_READ_ATTRIBUTES is required when registering the pipe with Windows IOCP.
@@ -360,6 +363,55 @@ pub async fn call(command: Command) -> Result<Response, String> {
             return Err("Hizmet ve arayüz sürümleri uyumsuz.".into());
         }
         // Acknowledge receipt before the server disconnects its reusable pipe instance.
+        client
+            .write_all(&[1])
+            .await
+            .map_err(|_| "Hizmet yanıtı onaylanamadı.")?;
+        Ok(response)
+    })
+    .await
+    .map_err(|_| "Hizmet yanıtı zaman aşımına uğradı.".to_string())?
+}
+
+/// Sends one command to the Linux service and returns its response. The server must run as
+/// root: a socket that another user's process answers is refused.
+#[cfg(target_os = "linux")]
+pub async fn call(command: Command) -> Result<Response, String> {
+    use std::time::Duration;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut client = tokio::net::UnixStream::connect(SOCKET_PATH)
+            .await
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::PermissionDenied => {
+                    "TairaDPI hizmetine erişim izni yok. Hizmeti bu kullanıcıyla kurun.".to_string()
+                }
+                _ => "TairaDPI hizmetine ulaşılamadı. Hizmetin çalıştığını kontrol edin \
+                      (systemctl status tairadpi)."
+                    .to_string(),
+            })?;
+        let server = client
+            .peer_cred()
+            .map_err(|_| "Hizmet kimliği doğrulanamadı.")?;
+        if server.uid() != 0 {
+            return Err("IPC sunucusunun hizmet kimliği doğrulanamadı.".into());
+        }
+        let bytes = serde_json::to_vec(&Request {
+            version: VERSION,
+            command,
+        })
+        .map_err(|_| "Komut kodlanamadı.")?;
+        write_frame(&mut client, &bytes)
+            .await
+            .map_err(|_| "Komut gönderilemedi.")?;
+        let frame = read_frame(&mut client)
+            .await
+            .map_err(|_| "Hizmet yanıtı okunamadı.")?;
+        let response: Response =
+            serde_json::from_slice(&frame).map_err(|_| "Geçersiz hizmet yanıtı.")?;
+        if response.version != VERSION {
+            return Err("Hizmet ve arayüz sürümleri uyumsuz.".into());
+        }
+        // The same receipt as on Windows, so both services share one protocol.
         client
             .write_all(&[1])
             .await

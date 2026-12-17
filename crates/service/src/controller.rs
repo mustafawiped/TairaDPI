@@ -8,7 +8,7 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
-use taira_engine::{windivert::Engine, EngineStatus};
+use taira_engine::{Engine, EngineStatus};
 use taira_protocol::{
     Command, DnsProvider, DnsState, DnsStatus, Method, Phase, Profile, Response, Settings,
     Snapshot, VERSION,
@@ -36,7 +36,7 @@ impl Controller {
     ) -> Result<(Self, oneshot::Receiver<Result<(), String>>), String> {
         Self::spawn(move || {
             let settings = super::read_settings()?;
-            Ok(State::launch(Windows::new(directory), settings))
+            Ok(State::launch(System::new(directory), settings))
         })
     }
 
@@ -144,15 +144,15 @@ pub(crate) fn active_profile(settings: &Settings) -> Profile {
     }
 }
 
-/// The real platform: the packet engine plus the DNS guard.
-/// Both block on the driver, so they only run on the control thread.
-struct Windows {
+/// The real platform: the packet engine plus the DNS guard (WinDivert on Windows, NFQUEUE
+/// on Linux). Both block on the driver, so they only run on the control thread.
+struct System {
     // Declared first so it drops first: DNS stops before the engine.
     dns: Option<taira_dns::Guard>,
     engine: Engine,
     directory: PathBuf,
 }
-impl Windows {
+impl System {
     fn new(directory: PathBuf) -> Self {
         Self {
             dns: None,
@@ -161,13 +161,13 @@ impl Windows {
         }
     }
 }
-impl Drop for Windows {
+impl Drop for System {
     fn drop(&mut self) {
         // DNS first; the engine field drops (and stops itself) right after this.
         self.stop_dns();
     }
 }
-impl Platform for Windows {
+impl Platform for System {
     fn start_engine(&mut self, profile: &Profile) -> Result<(), String> {
         self.engine.start(profile)
     }

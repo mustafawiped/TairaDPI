@@ -1,6 +1,6 @@
 //! Local acceptance-test client. Uses the same authenticated IPC as the desktop.
 //! No driver loading, elevation, arbitrary filters or registry writes here.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     if let Err(error) = execute().await {
@@ -9,7 +9,7 @@ async fn main() {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 async fn execute() -> Result<(), String> {
     use taira_protocol::{call, Command, DnsProvider, FakeMode, Method, SplitAt, SplitOrder};
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -91,7 +91,7 @@ async fn execute() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
     eprintln!("This acceptance-test client requires Windows.");
     std::process::exit(1);
