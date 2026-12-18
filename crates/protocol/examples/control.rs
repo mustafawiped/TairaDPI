@@ -57,6 +57,20 @@ async fn execute() -> Result<(), String> {
             settings.method = Method::Auto;
             Command::Configure(settings)
         }
+        [verb, value] if verb == "autoconnect" => {
+            let enabled = match value.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return Err("autoconnect on|off".into()),
+            };
+            let response = call(Command::Status).await?;
+            if let Some(error) = response.error {
+                return Err(error);
+            }
+            let mut settings = response.snapshot.settings;
+            settings.auto_connect = enabled;
+            Command::Configure(settings)
+        }
         [verb, provider] if verb == "dns" => {
             let provider = match provider.as_str() {
                 "off" => DnsProvider::Off,
@@ -75,7 +89,7 @@ async fn execute() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "Usage: control status | start | stop | auto | dns <off|cloudflare|quad9|google> | profile <name>"
+                "Usage: control status | start | stop | auto | autoconnect <on|off> | dns <off|cloudflare|quad9|google> | profile <name>"
                     .into(),
             )
         }
