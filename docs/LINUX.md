@@ -75,20 +75,28 @@ sudo scripts/linux/netns-test.sh      # uçtan uca: iki özel ağ ad alanında g
 
 ### Doğrulananlar ve doğrulanmayanlar
 
-Geliştirme sırasında Ubuntu 24.04.5, çekirdek 6.18, iptables 1.8.10 (nf_tables) üzerinde doğrulandı:
+**Ubuntu 24.04.5 sanal makinesi** (çekirdek 6.8.0-155-generic, systemd 255, nftables 1.0.9; QEMU ile, bulut imajından):
 
-- Yukarıdaki uçtan uca testin tamamı, iptables kural yoluyla; hizmet systemd biriminin yetki sınırıyla (`setpriv` ile aynı yetki kümesi) çalıştırıldığında da
+- `install.sh` gerçek systemd ile: hizmet kuruluyor, etkinleşiyor ve yetkileri birimdeki gibi sınırlı çalışıyor; soket `0600` ve kuran kullanıcıda, başka kullanıcı reddediliyor
+- `systemctl stop/start/restart`: durunca kural ve soket kalmıyor, trafik kesilmiyor; "Bilgisayar açılınca DPI’ı başlat" açıksa motor kendiliğinden açılıyor, kapalıysa kapalı başlıyor
+- Çökme (`kill -9`): trafik kesilmiyor, systemd hizmeti yeniden açıyor, eski kurallar temizleniyor
+- Makine yeniden açılınca hizmet ve motor kendiliğinden başlıyor, HTTPS bölünüyor
+- Güncelleme (`install.sh` yeniden) ayarları koruyor; `uninstall.sh` hizmeti, kuralları ve dosyaları kaldırıyor
+- Motor **nftables `queue`** yoluyla, makinenin kendi ağ arayüzünde: ClientHello bölünüyor, ters sıra ve sahte paketler kabloda görülüyor (paket kaydıyla)
+- `netns-test.sh` nftables yolunda ve **IPv6** ile (30 kontrol, 4 tur): IPv6'da HTTPS, ClientHello bölme ve DNS koruması dahil
+
+**Geliştirme makinesi** (Ubuntu 24.04.5, çekirdek 6.18, iptables 1.8.10; IPv6 ve `nft_queue` yok):
+
+- `netns-test.sh` **iptables** yedek yoluyla; hizmet systemd biriminin yetki sınırıyla (`setpriv`) çalıştırıldığında da
 - Kablodaki paketler `tcpdump` ile: bölünmüş ClientHello, ters sıra, yanlış sıra numaralı / yanlış sağlama toplamlı / düşük TTL'li sahte paketler, yeniden birleştirme
 - DNS koruması `IP_UNICAST_IF` ve `SO_BINDTODEVICE` kullanan soketlerle ve gelen trafiği kapatan (ufw benzeri) bir güvenlik duvarıyla
 - Arayüz Xvfb altında: hizmete bağlanıyor, motoru başlatıyor, ayarları ve oturum başlangıcını kaydediyor, Linux kurulum metinlerini gösteriyor; root olarak açılmayı reddediyor
 
 Doğrulanamayanlar:
 
-- **IPv6 uçtan uca:** test makinesi IPv6 kapalı açıldı. IPv6 kuralları ve kod yolu birim testli ama gerçek trafikle denenmedi.
-- **nftables `queue` yolu:** test çekirdeğinde `nft_queue` yoktu; nft kural metni birim testli, hizmet iptables yoluna geçti.
-- **Gerçek bir ISS'nin DPI'ı ve DoH:** test ağında internet yoktu; DNS koruması UDP yedeğiyle (1.1.1.1) denendi.
-- **Gerçek systemd altında kurulum:** test ortamında systemd PID 1 değildi. Birim dosyası `systemd-analyze verify` ile denetlendi. `install.sh` (ilk kurulum, güncelleme, hatalı sahip) ve `uninstall.sh`, birimin komutunu aynı yetki sınırıyla çalıştıran sahte bir `systemctl` ile denendi; gerçek bir systemd sisteminde denenmedi.
-- Wayland oturumu, GNOME/KDE tepsisi, Fedora/Arch gibi diğer dağıtımlar.
+- **Gerçek bir internet sağlayıcısının DPI'ı:** test ortamlarında doğrudan internet yoktu. Motorun paketleri doğru böldüğü ve sahte paketleri gönderdiği görüldü; bunun belirli bir sağlayıcının engelini aşıp aşmadığı yalnızca o sağlayıcının ağında denenebilir.
+- **DoH:** aynı nedenle DNS koruması yalnızca UDP yedeğiyle (1.1.1.1) denendi.
+- **Masaüstü oturumu:** arayüz sanal makinede değil, geliştirme makinesinde Xvfb altında denendi. Wayland, GNOME/KDE tepsisi ve Fedora/Arch gibi diğer dağıtımlar denenmedi.
 
 ## Bilinen sınırlar
 

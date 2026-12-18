@@ -138,8 +138,10 @@ for _ in $(seq 50); do [[ -S /run/tairadpi/control.sock ]] && break; sleep 0.1; 
 [[ -S /run/tairadpi/control.sock ]] || fail "Hizmet açıldı ama kontrol soketi oluşmadı. Ayrıntı: journalctl -u tairadpi"
 
 if [[ $update -eq 1 ]]; then
+    # The service starts the engine again only when the saved settings say to connect.
     echo "TairaDPI hizmeti güncellendi. Ayarlar korundu."
+    echo "\"Bilgisayar açılınca DPI’ı başlat\" açıksa motor kendiliğinden yeniden başladı; değilse arayüzden başlatın."
 else
     echo "TairaDPI hizmeti kuruldu. Yetkili kullanıcı: $owner_name (uid $owner_uid)"
+    echo "DPI motoru KAPALI. TairaDPI'ı uygulama menüsünden ya da 'tairadpi' komutuyla normal kullanıcı olarak açıp başlatın."
 fi
-echo "DPI motoru KAPALI. TairaDPI'ı uygulama menüsünden ya da 'tairadpi' komutuyla normal kullanıcı olarak açıp başlatın."

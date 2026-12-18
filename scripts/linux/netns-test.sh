@@ -3,9 +3,10 @@
 # Nothing on the host changes: the firewall rules live in the client namespace, and the
 # service's socket and settings sit on throwaway mounts.
 #
-# Checks: HTTPS goes through the engine (split and fake packets), the DNS guard answers
-# instead of the "ISP" resolver, only root and the owner may use the socket, SIGTERM and a
-# crash both end with no rules left, and a second service is refused.
+# Checks: HTTPS goes through the engine (split and fake packets, IPv6 too where the kernel
+# has it), the DNS guard answers instead of the "ISP" resolver, only root and the owner may
+# use the socket, SIGTERM and a crash both end with no rules left, and a second service is
+# refused.
 set -euo pipefail
 
 if [[ ${TAIRADPI_NETNS_INNER:-} != 1 ]]; then
@@ -80,9 +81,17 @@ for ns in "$client" "$server"; do ip -n "$ns" link set lo up; done
 ip -n "$client" link set "c$$" up
 ip -n "$server" link set "s$$" up
 ip -n "$client" route add 1.1.1.1/32 via 10.77.0.2
+# IPv6 too, where the kernel has it.
+ipv6=0
+if [[ -e /proc/sys/net/ipv6 ]]; then
+    ipv6=1
+    ip -n "$client" addr add fd77::1/64 dev "c$$" nodad
+    ip -n "$server" addr add fd77::2/64 dev "s$$" nodad
+fi
 # The engine sees the packets the client sends; offloads only merge them on the server side.
 ip netns exec "$server" ethtool -K "s$$" gro off lro off >/dev/null 2>&1 || true
 
+# With IPv6 the server listens on both families from one socket.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=tairadpi.test \
     -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
 ip netns exec "$server" openssl s_server -quiet -accept 443 -www \
@@ -115,9 +124,10 @@ cat > "$work/ask.py" <<'PY'
 import random, socket, struct, sys
 q = struct.pack(">HHHHHH", random.randint(0, 65535), 0x0100, 1, 0, 0, 0)
 q += b"".join(bytes([len(p)]) + p.encode() for p in sys.argv[1].split(".")) + b"\0\0\1\0\1"
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+server = sys.argv[2] if len(sys.argv) > 2 else "10.77.0.2"
+s = socket.socket(socket.AF_INET6 if ":" in server else socket.AF_INET, socket.SOCK_DGRAM)
 s.settimeout(3)
-s.connect(("10.77.0.2", 53))
+s.connect((server, 53))
 s.send(q)
 try:
     print(socket.inet_ntoa(s.recv(2048)[-4:]))
@@ -126,7 +136,8 @@ except socket.timeout:
 PY
 sleep 0.5
 https() { in_client curl -sk --max-time 5 -o /dev/null -w '%{http_code}' https://10.77.0.2/ || true; }
-ask() { in_client python3 "$work/ask.py" "$1"; }
+https6() { in_client curl -sk -6 --max-time 5 -o /dev/null -w '%{http_code}' 'https://[fd77::2]/' || true; }
+ask() { in_client python3 "$work/ask.py" "$@"; }
 
 start_service() {
     # Started directly, not through a function: $! must be the service itself.
@@ -143,6 +154,9 @@ start_service() {
 
 echo "Hizmet başlatılıyor"
 check "HTTPS motor olmadan çalışıyor" "$([[ $(https) == 200 ]]; echo $?)"
+if [[ $ipv6 -eq 1 ]]; then
+    check "IPv6 HTTPS motor olmadan çalışıyor" "$([[ $(https6) == 200 ]]; echo $?)"
+fi
 check "sahte çözücü motor olmadan 6.6.6.6 döndürüyor" "$([[ $(ask example.com) == 6.6.6.6 ]]; echo $?)"
 start_service
 mode=$(stat -c '%a %u' /run/tairadpi/control.sock)
@@ -172,6 +186,14 @@ check "motor hatası yok (errors=$errors)" "$([[ $errors -eq 0 ]]; echo $?)"
 check "DNS koruması yanıtladı (answered=$answered)" "$([[ $answered -gt 0 ]]; echo $?)"
 grep -q '"method":"manual"' /etc/tairadpi/settings.json
 check "ayar değişikliği kaydedildi" $?
+if [[ $ipv6 -eq 1 ]]; then
+    check "IPv6 HTTPS motorla çalışıyor" "$([[ $(https6) == 200 ]]; echo $?)"
+    split6=$(as_user "$owner" "$control" status | field 'd["snapshot"]["split"]')
+    check "IPv6 ClientHello bölündü (split $split → $split6)" "$([[ $split6 -gt $split ]]; echo $?)"
+    check "IPv6 DNS koruması doğru adresi veriyor" "$([[ $(ask example.net fd77::2) == 93.184.216.34 ]]; echo $?)"
+else
+    echo "  - IPv6 yok; IPv6 kontrolleri atlandı"
+fi
 as_user "$owner" "$control" stop >/dev/null
 check "durdurunca kurallar kalktı" "$([[ $(rule_count) -eq 0 ]]; echo $?)"
 
@@ -188,6 +210,9 @@ kill -9 "$service_pid"
 wait "$service_pid" 2>/dev/null || true
 check "çökmeden sonra HTTPS kesilmiyor" "$([[ $(https) == 200 ]]; echo $?)"
 check "çökmeden sonra DNS kesilmiyor" "$([[ $(ask example.org) != timeout ]]; echo $?)"
+if [[ $ipv6 -eq 1 ]]; then
+    check "çökmeden sonra IPv6 HTTPS kesilmiyor" "$([[ $(https6) == 200 ]]; echo $?)"
+fi
 start_service
 check "yeniden açılınca eski kurallar temizlendi" "$([[ $(rule_count) -eq 0 ]]; echo $?)"
 check "ikinci hizmet reddediliyor" "$(! in_client "$service" --owner-uid="$owner" >/dev/null 2>&1; echo $?)"
