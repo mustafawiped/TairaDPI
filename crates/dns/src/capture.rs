@@ -4,7 +4,7 @@ use crate::packet::{build_reply, parse_udp};
 use crate::pending::Entry;
 use crate::resolver::{PassReason, Via};
 use crate::upstream::LocalPorts;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use crate::{
     flush::flush_resolver_cache,
     interfaces::Interfaces,
@@ -12,7 +12,7 @@ use crate::{
     resolver::Outcome,
 };
 use std::time::{Duration, Instant};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -20,7 +20,7 @@ use std::{
     },
     thread,
 };
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use taira_engine::divert::{Divert, Receiver, Route, Signal, Wake};
 use taira_protocol::{DnsState, DnsStatus};
 
@@ -155,21 +155,21 @@ impl Recovery {
 }
 
 /// A captured query for the resolver thread.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) struct Job {
     pub(crate) ticket: Ticket,
     pub(crate) wire: Vec<u8>,
 }
 
 /// The resolver thread's outcome for a [`Job`].
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) struct Verdict {
     pub(crate) ticket: Ticket,
     pub(crate) outcome: Outcome,
 }
 
 /// What the guard shares with its threads.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) struct Shared {
     status: Mutex<DnsStatus>,
     /// Set by the guard to end the capture; `signal` then wakes the loop to see it.
@@ -178,7 +178,7 @@ pub(crate) struct Shared {
     pub(crate) signal: Signal,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Shared {
     /// The state starts as `Protected` before any thread runs, so an update from the capture
     /// thread is never overwritten by the start.
@@ -207,11 +207,11 @@ impl Shared {
 }
 
 /// Longest wait for a packet or a signal; a wait that times out sweeps expired queries.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const WAIT_MS: u32 = 500;
 /// Steady traffic keeps the wait from timing out, so any wake this long after the last sweep
 /// sweeps as well.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const SWEEP_EVERY: Duration = Duration::from_millis(500);
 
 /// The capture thread's body; the thread is `divert`'s only owner. The receiver is made here,
@@ -220,7 +220,7 @@ const SWEEP_EVERY: Duration = Duration::from_millis(500);
 /// The loop runs until the guard stops it or the handle fails. Then every waiting original goes
 /// out untouched and counts as passed, the handle shuts down, the receiver and the handle close,
 /// and the job sender drops, which ends the resolver thread.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn serve(
     divert: Divert,
     shared: &Shared,
@@ -261,7 +261,7 @@ pub(crate) fn serve(
 }
 
 /// The capture loop's state, on the capture thread.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 struct Capture<'a> {
     divert: &'a Divert,
     shared: &'a Shared,
@@ -276,7 +276,7 @@ struct Capture<'a> {
     recovery: Recovery,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Capture<'_> {
     /// Serves wakes until the guard stops the capture (`Ok`) or the handle fails (`Err`).
     fn run(&mut self, receiver: &mut Receiver<'_>) -> Result<(), u32> {
@@ -407,7 +407,7 @@ impl Capture<'_> {
 
 /// Flushes the Windows DNS cache on a short-lived thread, so the capture loop never waits for
 /// it. A thread that cannot start, or a failed flush, leaves the cached answers to expire.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn flush_in_background() {
     let _ = thread::Builder::new()
         .name("taira-dns-flush".into())

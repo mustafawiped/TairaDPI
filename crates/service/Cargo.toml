@@ -13,3 +13,11 @@ serde_json.workspace = true
 windows-service.workspace = true
 windows-sys.workspace = true
 winreg = "0.55"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+taira-dns = { path = "../dns" }
+taira-engine = { path = "../engine" }
+taira-protocol = { path = "../protocol" }
+tokio = { workspace = true, features = ["signal"] }
+serde_json.workspace = true
+libc = "0.2"

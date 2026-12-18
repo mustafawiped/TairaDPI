@@ -9,17 +9,25 @@ use tauri_plugin_autostart::ManagerExt;
 
 #[cfg(windows)]
 mod privilege;
+#[cfg(target_os = "linux")]
+#[path = "privilege_linux.rs"]
+mod privilege;
 
 fn allowed_navigation(url: &Url, development: bool) -> bool {
     if !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
-        || !matches!(url.path(), "/" | "/index.html")
+        // tauri://localhost has an empty path; http URLs always have at least "/".
+        || !matches!(url.path(), "" | "/" | "/index.html")
     {
         return false;
     }
-    let packaged =
-        url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none();
+    // WebView2 serves the bundled page from http://tauri.localhost, WebKitGTK from tauri://localhost.
+    let packaged = if cfg!(windows) {
+        url.scheme() == "http" && url.host_str() == Some("tauri.localhost")
+    } else {
+        url.scheme() == "tauri" && url.host_str() == Some("localhost")
+    } && url.port().is_none();
     let development_server = development
         && url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
@@ -40,7 +48,7 @@ fn authorize(window: &WebviewWindow) -> Result<(), String> {
 }
 
 async fn request(command: Command) -> Result<Snapshot, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         let response = taira_protocol::call(command).await?;
         if let Some(error) = response.error {
@@ -48,10 +56,10 @@ async fn request(command: Command) -> Result<Snapshot, String> {
         }
         Ok(response.snapshot)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = command;
-        Err("DPI motoru Windows 10/11 x64 gerektirir.".into())
+        Err("DPI motoru Windows 10/11 x64 ya da Linux gerektirir.".into())
     }
 }
 
@@ -89,6 +97,14 @@ async fn set_launch_at_login(
     enabled: bool,
 ) -> Result<bool, String> {
     authorize(&window)?;
+    // On Linux the autostart entry goes to ~/.config/autostart, and the plugin only creates
+    // the last directory of that path.
+    #[cfg(target_os = "linux")]
+    if enabled {
+        if let Ok(home) = app.path().home_dir() {
+            let _ = std::fs::create_dir_all(home.join(".config").join("autostart"));
+        }
+    }
     let manager = app.autolaunch();
     if enabled {
         manager.enable()
@@ -102,9 +118,9 @@ async fn set_launch_at_login(
 }
 
 pub fn run() {
-    // The WebView is deliberately never hosted in an administrator process.
+    // The WebView is deliberately never hosted in an administrator (or root) process.
     // Only the separately installed packet service needs elevated privileges.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if let Err(message) = privilege::require_standard_user() {
         privilege::show_startup_error(message);
         return;
@@ -192,12 +208,16 @@ pub fn run() {
         })
         .run(tauri::generate_context!());
     if let Err(error) = result {
-        let message = format!(
-            "TairaDPI masaüstü uygulaması başlatılamadı. Windows 10/11 x64 ve WebView2 Runtime gereklidir.\n\n{error}"
-        );
-        #[cfg(windows)]
+        let requirement = if cfg!(windows) {
+            "Windows 10/11 x64 ve WebView2 Runtime gereklidir."
+        } else {
+            "Linux'ta WebKitGTK 4.1 gereklidir."
+        };
+        let message =
+            format!("TairaDPI masaüstü uygulaması başlatılamadı. {requirement}\n\n{error}");
+        #[cfg(any(windows, target_os = "linux"))]
         privilege::show_startup_error(&message);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         eprintln!("{message}");
     }
 }
@@ -217,29 +237,36 @@ mod tests {
 
     #[test]
     fn packaged_navigation_only_accepts_local_entrypoint() {
-        for url in [
-            "http://tauri.localhost/",
-            "http://tauri.localhost/index.html",
-            "http://tauri.localhost/#settings",
-        ] {
+        // Each WebView serves the bundled page from its own origin; the other is refused.
+        let (origin, foreign) = if cfg!(windows) {
+            ("http://tauri.localhost", "tauri://localhost")
+        } else {
+            ("tauri://localhost", "http://tauri.localhost")
+        };
+        for path in ["", "/", "/index.html", "/#settings"] {
+            let url = format!("{origin}{path}");
             assert!(
-                allowed_navigation(&Url::parse(url).unwrap(), false),
+                allowed_navigation(&Url::parse(&url).unwrap(), false),
                 "{url}"
             );
         }
-        for url in [
+        let refused = [
+            format!("{origin}:1420/"),
+            format!("{origin}/other.html"),
+            format!("{origin}/?redirect=https://example.com/"),
+            format!("{foreign}/"),
+            origin.replace("localhost", "localhost.evil.example") + "/",
+            origin.replacen("://", "://user@", 1) + "/",
+        ];
+        for url in refused.iter().map(String::as_str).chain([
             "https://example.com/",
-            "http://tauri.localhost.evil.example/",
-            "http://tauri.localhost:1420/",
-            "http://user@tauri.localhost/",
-            "http://tauri.localhost/other.html",
-            "http://tauri.localhost/?redirect=https://example.com/",
             "http://127.0.0.1:1420/",
             "file:///C:/Windows/index.html",
+            "file:///usr/share/tairadpi/index.html",
             "data:text/html,hello",
             "javascript:alert(1)",
             "about:blank",
-        ] {
+        ]) {
             assert!(
                 !allowed_navigation(&Url::parse(url).unwrap(), false),
                 "{url}"

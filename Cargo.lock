@@ -3514,6 +3514,7 @@ dependencies = [
  "bytes",
  "h2",
  "http",
+ "libc",
  "libloading 0.8.9",
  "rustls",
  "taira-engine",
@@ -3528,8 +3529,10 @@ dependencies = [
 name = "taira-engine"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "libloading 0.8.9",
  "proptest",
+ "serde_json",
  "sha2",
  "taira-protocol",
  "windows-sys 0.61.2",
@@ -3551,6 +3554,7 @@ dependencies = [
 name = "taira-service"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "serde_json",
  "taira-dns",
  "taira-engine",
@@ -3565,6 +3569,7 @@ dependencies = [
 name = "tairadpi"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "serde",
  "taira-protocol",
  "tauri",
@@ -4008,6 +4013,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

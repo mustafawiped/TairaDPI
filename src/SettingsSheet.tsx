@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { AdvancedSettings } from './AdvancedSettings';
 import { ConnectionSettings } from './ConnectionSettings';
+import { linux } from './platform';
 import { Sheet } from './Sheet';
 import type { Engine } from './useEngine';
 
@@ -78,7 +79,7 @@ export function SettingsSheet({
       <section className="group">
         <h3>Başlangıç</h3>
         <label className="switch-row">
-          Windows açılınca DPI’ı başlat
+          {linux ? 'Bilgisayar açılınca DPI’ı başlat' : 'Windows açılınca DPI’ı başlat'}
           <input
             type="checkbox"
             role="switch"

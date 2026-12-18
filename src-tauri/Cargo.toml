@@ -18,6 +18,9 @@ serde.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [lib]
 name = "tairadpi_lib"
 crate-type = ["rlib"]

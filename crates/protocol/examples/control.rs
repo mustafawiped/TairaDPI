@@ -1,6 +1,6 @@
 //! Local acceptance-test client. Uses the same authenticated IPC as the desktop.
 //! No driver loading, elevation, arbitrary filters or registry writes here.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     if let Err(error) = execute().await {
@@ -9,7 +9,7 @@ async fn main() {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 async fn execute() -> Result<(), String> {
     use taira_protocol::{call, Command, DnsProvider, FakeMode, Method, SplitAt, SplitOrder};
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -57,6 +57,20 @@ async fn execute() -> Result<(), String> {
             settings.method = Method::Auto;
             Command::Configure(settings)
         }
+        [verb, value] if verb == "autoconnect" => {
+            let enabled = match value.as_str() {
+                "on" => true,
+                "off" => false,
+                _ => return Err("autoconnect on|off".into()),
+            };
+            let response = call(Command::Status).await?;
+            if let Some(error) = response.error {
+                return Err(error);
+            }
+            let mut settings = response.snapshot.settings;
+            settings.auto_connect = enabled;
+            Command::Configure(settings)
+        }
         [verb, provider] if verb == "dns" => {
             let provider = match provider.as_str() {
                 "off" => DnsProvider::Off,
@@ -75,7 +89,7 @@ async fn execute() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "Usage: control status | start | stop | auto | dns <off|cloudflare|quad9|google> | profile <name>"
+                "Usage: control status | start | stop | auto | autoconnect <on|off> | dns <off|cloudflare|quad9|google> | profile <name>"
                     .into(),
             )
         }
@@ -91,7 +105,7 @@ async fn execute() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
     eprintln!("This acceptance-test client requires Windows.");
     std::process::exit(1);
