@@ -64,7 +64,7 @@ Not tried yet: on a network with blocking, the first start, the chosen method, r
 - The order for the authorised user: marker, session owner, current account. An invalid marker is rejected.
 - The installation, rollback, uninstall and stop logic with fake service operations. Only a service created in this run is deleted again; a service in another folder or under another account is not touched. Stopping and uninstalling move the driver file aside after the service; when uninstalling, an error in this step does not stop the uninstall.
 - Entry point: an unknown action, a non-administrator user, another folder and a failed action return exactly 1. A successful Stop, Install and Uninstall return exactly 0 and run once with the fixed folder.
-- Packaging: the version is 0.4.0 everywhere; no resources in the main Tauri configuration; seven resources, English and Turkish, and a per-machine installation in the additional configuration; a BOM and four hooks in the hook file. At restart only the `WinDivert64.sys.*.old` copies that were moved aside are deleted; the real driver path is never marked.
+- Packaging: the version is 0.5.0 everywhere; no resources in the main Tauri configuration; seven resources, English and Turkish, and a per-machine installation in the additional configuration; a BOM and four hooks in the hook file. At restart only the `WinDivert64.sys.*.old` copies that were moved aside are deleted; the real driver path is never marked.
 
 ### Live trial
 
@@ -88,7 +88,7 @@ In addition, after the restart the same version was installed again with the "Ad
 
 ### Accepted limits
 
-- If Tauri's default "Uninstall before installing" option is chosen in the installer of a later version, the 0.4.0 uninstaller deletes the service and the settings; the new version is installed with default settings. The 0.5 plan addresses this.
+- If "Uninstall first" is chosen when updating, the old uninstaller deletes the service and the settings; the new version is installed with default settings. Since 0.5.0 the installer selects and recommends "Install over it and keep the settings" instead.
 - Microsoft Entra ID (work/school) sessions are not supported; the service accepts only SIDs of the form `S-1-5-21-…`.
 - Lines in the installation details list are passed through the system's OEM code page; letters that page lacks may appear as `?`. Error windows are not affected.
 - Because the installer contains the WinDivert driver, Defender may warn. Defender settings are not touched.

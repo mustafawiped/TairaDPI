@@ -2,7 +2,7 @@
 
 **English** · [Türkçe](README.tr.md)
 
-A local DPI bypass tool for Windows 10/11 x64. Some internet providers block sites with deep packet inspection (DPI). TairaDPI splits the first packet of a TLS connection so that such filters do not recognize it, and resolves DNS queries over encrypted DoH. Version: **0.4.0 alpha**.
+A local DPI bypass tool for Windows 10/11 x64. Some internet providers block sites with deep packet inspection (DPI). TairaDPI splits the first packet of a TLS connection so that such filters do not recognize it, and resolves DNS queries over encrypted DoH. Version: **0.5.0 alpha**.
 
 <p align="center">
   <a href="docs/media/demo.mp4"><img src="docs/media/demo.webp" width="840" alt="A short demo of TairaDPI: one click, the network being measured, the bypass turned on, and the language switch"></a>
@@ -15,7 +15,7 @@ Written from scratch with [GoodbyeDPI-Turkey](https://github.com/cagritaskn/Good
 
 ## Install
 
-1. Download `TairaDPI_0.4.0_x64-setup.exe` from [Releases](../../releases/latest).
+1. Download `TairaDPI_0.5.0_x64-setup.exe` from [Releases](../../releases/latest).
 2. The file is not code signed. If SmartScreen warns you, choose **More info**, then **Run anyway**.
 3. Approve the administrator prompt. The folder is always `C:\Program Files\TairaDPI`.
 4. TairaDPI opens when the installer finishes. Click the logo to turn it on.

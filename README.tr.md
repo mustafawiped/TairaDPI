@@ -2,7 +2,7 @@
 
 [English](README.md) · **Türkçe**
 
-Windows 10/11 x64 için yerel bir DPI aşma aracı. İnternet sağlayıcısının derin paket incelemesiyle (DPI) uyguladığı engellere karşı TLS bağlantısının ilk paketini böler, DNS sorgularını şifreli DoH ile çözer. Sürüm: **0.4.0 alfa**.
+Windows 10/11 x64 için yerel bir DPI aşma aracı. İnternet sağlayıcısının derin paket incelemesiyle (DPI) uyguladığı engellere karşı TLS bağlantısının ilk paketini böler, DNS sorgularını şifreli DoH ile çözer. Sürüm: **0.5.0 alfa**.
 
 **Bu bir VPN değildir.** IP adresinizi gizlemez, trafiği tünellemez. Sonuç internet sağlayıcınıza ve ağ yolunuza bağlıdır; bir sitenin açılması garanti edilmez.
 
@@ -15,7 +15,7 @@ Windows 10/11 x64 için yerel bir DPI aşma aracı. İnternet sağlayıcısını
 
 ## Kurulum
 
-1. [Releases](../../releases/latest) sayfasından `TairaDPI_0.4.0_x64-setup.exe` dosyasını indirin.
+1. [Releases](../../releases/latest) sayfasından `TairaDPI_0.5.0_x64-setup.exe` dosyasını indirin.
 2. Dosya kod imzalı değildir. SmartScreen uyarırsa **Ek bilgi**, ardından **Yine de çalıştır** seçin.
 3. Yönetici izni verin. Kurulum klasörü `C:\Program Files\TairaDPI` olarak sabittir.
 4. Kurulum bitince TairaDPI açılır. Güç düğmesine basın.

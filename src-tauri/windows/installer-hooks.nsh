@@ -3,6 +3,8 @@
 
 ; Macros expand where they are inserted, so the folder is fixed here.
 !define TAIRA_HOOKS_DIR "${__FILEDIR__}"
+; An update keeps the settings unless the user chooses otherwise; the function is in English.nsh.
+!define MUI_CUSTOMFUNCTION_GUIINIT TairaKeepSettings
 Var TairaExit
 Var TairaPowerShell
 

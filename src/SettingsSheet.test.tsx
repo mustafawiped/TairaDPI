@@ -71,7 +71,7 @@ function renderSheet(
   const onClose = extra.onClose ?? vi.fn();
   const onOpenSetup = extra.onOpenSetup ?? vi.fn();
   render(
-    <SettingsSheet engine={engine} version="0.4.0" onClose={onClose} onOpenSetup={onOpenSetup} />,
+    <SettingsSheet engine={engine} version="0.5.0" onClose={onClose} onOpenSetup={onOpenSetup} />,
   );
   return { onClose, onOpenSetup };
 }
@@ -96,7 +96,7 @@ function renderSaving() {
       }),
     });
     return (
-      <SettingsSheet engine={engine} version="0.4.0" onClose={onClose} onOpenSetup={onOpenSetup} />
+      <SettingsSheet engine={engine} version="0.5.0" onClose={onClose} onOpenSetup={onOpenSetup} />
     );
   }
   render(<Harness />);
@@ -121,7 +121,7 @@ describe('settings sheet', () => {
           {open && (
             <SettingsSheet
               engine={fakeEngine()}
-              version="0.4.0"
+              version="0.5.0"
               onClose={() => {
                 onClose();
                 setOpen(false);
@@ -160,7 +160,7 @@ describe('settings sheet', () => {
   });
 
   it('keeps the save-error region in the sheet while there is no error', () => {
-    const props = { version: '0.4.0', onClose: vi.fn(), onOpenSetup: vi.fn() };
+    const props = { version: '0.5.0', onClose: vi.fn(), onOpenSetup: vi.fn() };
     const { rerender } = render(<SettingsSheet engine={fakeEngine()} {...props} />);
     const slot = () => document.querySelector<HTMLElement>('.sheet-status')!;
     const region = slot();
@@ -179,7 +179,7 @@ describe('settings sheet', () => {
     const { unmount } = render(
       <SettingsSheet
         engine={fakeEngine({ snapshot: null })}
-        version="0.4.0"
+        version="0.5.0"
         onClose={vi.fn()}
         onOpenSetup={vi.fn()}
       />,
@@ -232,7 +232,7 @@ describe('settings sheet', () => {
     const { unmount } = render(
       <SettingsSheet
         engine={fakeEngine()}
-        version="0.4.0"
+        version="0.5.0"
         onClose={vi.fn()}
         onOpenSetup={vi.fn()}
       />,

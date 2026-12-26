@@ -330,10 +330,10 @@ public static extern bool FreeLibrary(IntPtr module);
     $package = Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json
     $tauri = Get-Content -LiteralPath (Join-Path $repo 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json
     $cargoVersion = [regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'Cargo.toml')), '(?m)^\[workspace\.package\]\s*$[^\[]*?^version\s*=\s*"([^"]*)"')
-    Assert-True ($package.version -ceq '0.4.0') "package.json version is 0.4.0, found $($package.version)"
-    Assert-True ($tauri.version -ceq '0.4.0') "tauri.conf.json version is 0.4.0, found $($tauri.version)"
-    Assert-True ($cargoVersion.Success -and $cargoVersion.Groups[1].Value -ceq '0.4.0') 'Cargo workspace version is 0.4.0'
-    Write-Host 'PASS: version 0.4.0'
+    Assert-True ($package.version -ceq '0.5.0') "package.json version is 0.5.0, found $($package.version)"
+    Assert-True ($tauri.version -ceq '0.5.0') "tauri.conf.json version is 0.5.0, found $($tauri.version)"
+    Assert-True ($cargoVersion.Success -and $cargoVersion.Groups[1].Value -ceq '0.5.0') 'Cargo workspace version is 0.5.0'
+    Write-Host 'PASS: version 0.5.0'
 
     Assert-True ($null -eq $tauri.bundle.PSObject.Properties['resources']) 'main Tauri config has no bundle resources'
     $installer = Get-Content -LiteralPath (Join-Path $repo 'src-tauri\tauri.installer.conf.json') -Raw | ConvertFrom-Json
@@ -367,6 +367,16 @@ public static extern bool FreeLibrary(IntPtr module);
     Assert-True ($hooks.Contains('Delete /REBOOTOK "$INSTDIR\WinDivert64.sys.*.old"')) 'side copies are deleted, at restart if in use'
     Assert-True (-not $hooks.Contains('Delete /REBOOTOK "$INSTDIR\WinDivert64.sys"')) 'the live driver path is never left to a restart'
     Assert-True ($hooks -cmatch '(?m)^\s*SetRebootFlag false\s*$') 'no restart prompt for side copies'
+    Assert-True ($hooks -cmatch '(?m)^!define MUI_CUSTOMFUNCTION_GUIINIT TairaKeepSettings\s*$') 'an update selects keeping the settings'
+    $textNames = foreach ($language in 'English', 'Turkish') {
+        Assert-True ($nsis.customLanguageFiles.$language -ceq "windows/$language.nsh") "$language installer texts path"
+        $textBytes = [IO.File]::ReadAllBytes((Join-Path $repo "src-tauri\windows\$language.nsh"))
+        Assert-True ($textBytes[0] -ne 0xEF) "$language.nsh has no BOM: Tauri adds one, and makensis rejects two"
+        $texts = [Text.Encoding]::UTF8.GetString($textBytes)
+        if ($language -ceq 'English') { Assert-True ($texts -cmatch '(?m)^Function TairaKeepSettings\s*$') 'English.nsh defines TairaKeepSettings' }
+        ([regex]::Matches($texts, '(?m)^LangString (\w+) ') | ForEach-Object { $_.Groups[1].Value }) -join ','
+    }
+    Assert-True ($textNames[0].Length -gt 0 -and $textNames[0] -ceq $textNames[1]) 'both installer languages have the same texts'
     Write-Host 'PASS: installer configuration'
 
     # Every installer text goes through the two message macros with a Turkish and

@@ -15,6 +15,10 @@
       "nsis": {
         "installMode": "perMachine",
         "languages": ["English", "Turkish"],
+        "customLanguageFiles": {
+          "English": "windows/English.nsh",
+          "Turkish": "windows/Turkish.nsh"
+        },
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
         "installerHooks": "windows/installer-hooks.nsh"
