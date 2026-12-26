@@ -34,9 +34,12 @@ const snapshot: Snapshot = {
   settings,
   profile,
   dns: { state: 'off', answered: 0, fallback: 0, passed: 0 },
+  tuning: { state: 'ready', step: 0, steps: 7, result: null },
   driverReady: true,
   message: null,
 };
+
+const isLocked = (control: Element) => control.getAttribute('aria-disabled') === 'true';
 
 function fakeEngine(overrides: Partial<Engine> = {}): Engine {
   return {
@@ -47,13 +50,16 @@ function fakeEngine(overrides: Partial<Engine> = {}): Engine {
     pending: null,
     launchAtLogin: false,
     loginKnown: true,
+    tuningResult: null,
     entries: [],
     refresh: vi.fn(async () => {}),
     toggle: vi.fn(async () => {}),
     configure: vi.fn(async () => {}),
+    tune: vi.fn(async () => {}),
     setLogin: vi.fn(async () => {}),
     clearEntries: vi.fn(),
     dismissError: vi.fn(),
+    dismissTuningResult: vi.fn(),
     ...overrides,
   };
 }
@@ -71,8 +77,7 @@ function renderSheet(
 }
 
 // Like useEngine, configure() keeps the save pending (every control locked) until it settles.
-// A button outside the sheet stands for the rest of the page. Returns a function that lets the
-// save settle.
+// Returns a function that lets the save settle.
 function renderSaving() {
   let finish!: () => void;
   const saved = new Promise<void>((resolve) => {
@@ -91,15 +96,7 @@ function renderSaving() {
       }),
     });
     return (
-      <>
-        <button type="button">Dışarıda</button>
-        <SettingsSheet
-          engine={engine}
-          version="0.4.0"
-          onClose={onClose}
-          onOpenSetup={onOpenSetup}
-        />
-      </>
+      <SettingsSheet engine={engine} version="0.4.0" onClose={onClose} onOpenSetup={onOpenSetup} />
     );
   }
   render(<Harness />);
@@ -111,14 +108,6 @@ function renderSaving() {
   };
 }
 
-// Chromium moves focus to <body> when the focused control becomes disabled. jsdom does not, and
-// its blur() ignores a disabled control, so focus leaves through the button outside the sheet.
-function dropFocusToBody() {
-  const outside = screen.getByRole('button', { name: 'Dışarıda' });
-  outside.focus();
-  outside.blur();
-}
-
 describe('settings sheet', () => {
   it('moves focus in, closes on Escape and returns focus to the opener', () => {
     const onClose = vi.fn();
@@ -127,7 +116,7 @@ describe('settings sheet', () => {
       return (
         <>
           <button type="button" onClick={() => setOpen(true)}>
-            Aç
+            Open
           </button>
           {open && (
             <SettingsSheet
@@ -144,46 +133,49 @@ describe('settings sheet', () => {
       );
     }
     render(<Harness />);
-    const opener = screen.getByRole('button', { name: 'Aç' });
+    const opener = screen.getByRole('button', { name: 'Open' });
     opener.focus();
     fireEvent.click(opener);
-    const back = screen.getByRole('button', { name: 'Geri' });
+    const back = screen.getByRole('button', { name: 'Back' });
     expect(document.activeElement).toBe(back);
-    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Ayarlar' }), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Settings' }), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(opener);
     opener.focus();
     fireEvent.click(opener);
-    fireEvent.click(screen.getByRole('button', { name: 'Geri' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it('shows a failed save inside the sheet', () => {
-    const engine = fakeEngine({ actionError: 'Hizmet yanıtı zaman aşımına uğradı.' });
+    const engine = fakeEngine({ actionError: 'The service did not answer in time.' });
     renderSheet(engine);
-    const dialog = screen.getByRole('dialog', { name: 'Ayarlar' });
-    const region = within(dialog).getByRole('status');
-    expect(within(region).getByText('Hizmet yanıtı zaman aşımına uğradı.')).toBeTruthy();
-    fireEvent.click(within(region).getByRole('button', { name: 'Kapat' }));
+    const dialog = screen.getByRole('dialog', { name: 'Settings' });
+    const region = dialog.querySelector<HTMLElement>('.sheet-status')!;
+    expect(region.getAttribute('role')).toBe('status');
+    expect(within(region).getByText('The service did not answer in time.')).toBeTruthy();
+    fireEvent.click(within(region).getByRole('button', { name: 'Close' }));
     expect(engine.dismissError).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the save-error region in the sheet while there is no error', () => {
     const props = { version: '0.4.0', onClose: vi.fn(), onOpenSetup: vi.fn() };
     const { rerender } = render(<SettingsSheet engine={fakeEngine()} {...props} />);
-    const region = screen.getByRole('status');
+    const slot = () => document.querySelector<HTMLElement>('.sheet-status')!;
+    const region = slot();
+    expect(region.getAttribute('role')).toBe('status');
     expect(region.textContent).toBe('');
 
-    const failed = fakeEngine({ actionError: 'Hizmet yanıtı zaman aşımına uğradı.' });
+    const failed = fakeEngine({ actionError: 'The service did not answer in time.' });
     rerender(<SettingsSheet engine={failed} {...props} />);
-    expect(screen.getByRole('status')).toBe(region);
-    expect(within(region).getByText('Hizmet yanıtı zaman aşımına uğradı.')).toBeTruthy();
-    expect(within(region).getByRole('button', { name: 'Kapat' })).toBeTruthy();
+    expect(slot()).toBe(region);
+    expect(within(region).getByText('The service did not answer in time.')).toBeTruthy();
+    expect(within(region).getByRole('button', { name: 'Close' })).toBeTruthy();
   });
 
   it('says why the settings are locked while the service is not connected', () => {
-    const note = 'Yerel hizmet bağlı değil; ayarlar kilitli.';
+    const note = 'The local service is not connected; settings are locked.';
     const { unmount } = render(
       <SettingsSheet
         engine={fakeEngine({ snapshot: null })}
@@ -201,40 +193,26 @@ describe('settings sheet', () => {
   it('saves start-up, method and DNS changes', () => {
     const engine = fakeEngine();
     renderSheet(engine);
-    fireEvent.click(screen.getByRole('switch', { name: 'Windows açılınca DPI’ı başlat' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Start the bypass with Windows' }));
     expect(engine.configure).toHaveBeenLastCalledWith({ ...settings, autoConnect: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Elle' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Manual' }));
     expect(engine.configure).toHaveBeenLastCalledWith({ ...settings, method: 'manual' });
-    fireEvent.change(screen.getByRole('combobox', { name: 'DNS koruması' }), {
-      target: { value: 'quad9' },
-    });
+    fireEvent.click(screen.getByRole('radio', { name: 'Quad9' }));
     expect(engine.configure).toHaveBeenLastCalledWith({ ...settings, dns: 'quad9' });
-    fireEvent.click(screen.getByRole('switch', { name: 'Oturum açılınca tepside başlat' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Start in the tray at sign-in' }));
     expect(engine.setLogin).toHaveBeenLastCalledWith(true);
   });
 
-  it('returns focus to the control after a save that disabled it', async () => {
+  it('keeps focus on the control through a save that locks it', async () => {
     const settle = renderSaving();
-    const autoConnect = screen.getByRole('switch', { name: 'Windows açılınca DPI’ı başlat' });
+    const autoConnect = screen.getByRole('switch', { name: 'Start the bypass with Windows' });
     autoConnect.focus();
     fireEvent.click(autoConnect);
-    expect(autoConnect.matches(':disabled')).toBe(true);
-    dropFocusToBody();
-    expect(document.activeElement).toBe(document.body);
-    await settle();
-    expect(autoConnect.matches(':disabled')).toBe(false);
+    expect(isLocked(autoConnect)).toBe(true);
     expect(document.activeElement).toBe(autoConnect);
-  });
-
-  it('leaves focus alone after a save when it is not on the page body', async () => {
-    const settle = renderSaving();
-    const autoConnect = screen.getByRole('switch', { name: 'Windows açılınca DPI’ı başlat' });
-    autoConnect.focus();
-    fireEvent.click(autoConnect);
-    const outside = screen.getByRole('button', { name: 'Dışarıda' });
-    outside.focus();
     await settle();
-    expect(document.activeElement).toBe(outside);
+    expect(isLocked(autoConnect)).toBe(false);
+    expect(document.activeElement).toBe(autoConnect);
   });
 
   it.each([
@@ -242,12 +220,12 @@ describe('settings sheet', () => {
     ['offline', { snapshot: null }],
   ] as const)('locks settings while %s', (_, overrides) => {
     renderSheet(fakeEngine(overrides));
-    expect(
-      screen.getByRole('switch', { name: 'Windows açılınca DPI’ı başlat' }).matches(':disabled'),
-    ).toBe(true);
-    expect(screen.getByRole('button', { name: 'Otomatik' }).matches(':disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Elle' }).matches(':disabled')).toBe(true);
-    expect(screen.getByRole('combobox', { name: 'DNS koruması' }).matches(':disabled')).toBe(true);
+    expect(isLocked(screen.getByRole('switch', { name: 'Start the bypass with Windows' }))).toBe(
+      true,
+    );
+    expect(isLocked(screen.getByRole('radio', { name: 'Automatic' }))).toBe(true);
+    expect(isLocked(screen.getByRole('radio', { name: 'Manual' }))).toBe(true);
+    expect(isLocked(screen.getByRole('radio', { name: 'Quad9' }))).toBe(true);
   });
 
   it('locks the manual profile unless the method is manual', () => {
@@ -259,22 +237,18 @@ describe('settings sheet', () => {
         onOpenSetup={vi.fn()}
       />,
     );
-    expect(screen.getByText('Bu alanlar yalnız Elle yönteminde düzenlenir.')).toBeTruthy();
-    expect(
-      screen.getByRole('switch', { name: 'TCP yeniden birleştirme' }).matches(':disabled'),
-    ).toBe(true);
+    expect(screen.getByText('These can be edited only with the Manual method.')).toBeTruthy();
+    expect(isLocked(screen.getByRole('switch', { name: 'TCP reassembly' }))).toBe(true);
     unmount();
     const manual = { ...snapshot, settings: { ...settings, method: 'manual' as const } };
     renderSheet(fakeEngine({ snapshot: manual }));
-    expect(screen.queryByText('Bu alanlar yalnız Elle yönteminde düzenlenir.')).toBeNull();
-    expect(
-      screen.getByRole('switch', { name: 'TCP yeniden birleştirme' }).matches(':disabled'),
-    ).toBe(false);
+    expect(screen.queryByText('These can be edited only with the Manual method.')).toBeNull();
+    expect(isLocked(screen.getByRole('switch', { name: 'TCP reassembly' }))).toBe(false);
   });
 
   it('shows counters and formats the buffer in KiB', () => {
     renderSheet(fakeEngine());
-    expect(screen.getByText('3 / 12,5 KiB')).toBeTruthy();
+    expect(screen.getByText('3 / 12.5 KiB')).toBeTruthy();
   });
 
   it('opens the setup guide and clears the log', () => {
@@ -282,9 +256,9 @@ describe('settings sheet', () => {
       entries: [{ id: 1, time: new Date(2026, 0, 1, 10, 0, 0), message: 'Merhaba', kind: 'info' }],
     });
     const { onOpenSetup } = renderSheet(engine);
-    fireEvent.click(screen.getByRole('button', { name: 'Kurulum rehberi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Setup guide' }));
     expect(onOpenSetup).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Listeyi temizle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the list' }));
     expect(engine.clearEntries).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,25 +1,25 @@
-# TairaDPI 0.3 — gerçek Windows testi
+# TairaDPI 0.3 — real Windows test
 
-17 Eylül 2026, mevcut Windows 10 x64 geliştirme bilgisayarı ve mevcut ağ. Testler kullanıcı onayıyla kurulu LocalSystem hizmeti ve gerçek WinDivert sürücüsü üzerinden yapıldı. Hizmet, ayarlar ve sahip SID'si korunarak güncellendi; kurulu EXE SHA-256 değeri derlenen EXE ile eşleşti.
+17 September 2026, the existing Windows 10 x64 development computer and the existing network. The tests were done with the user's approval through the installed LocalSystem service and the real WinDivert driver. The service was updated with its settings and owner SID preserved; the SHA-256 value of the installed EXE matched the built EXE.
 
-## Profil karşılaştırması
+## Profile comparison
 
-Her hedefte iki bağımsız curl HTTP/1.1 HEAD isteği, IPv4, normal TLS sertifika doğrulaması. Kontrol hedefi Cloudflare. `35 / 0`, TLS bağlantı hatası ve HTTP yanıtı alınmadığını gösterir; alınan hata connection reset idi.
+Two independent curl HTTP/1.1 HEAD requests per target, IPv4, normal TLS certificate verification. The control target is Cloudflare. `35 / 0` means a TLS connection error and no HTTP response received; the error received was connection reset.
 
-| Profil | Cloudflare | Discord | Roblox |
+| Profile | Cloudflare | Discord | Roblox |
 | --- | --- | --- | --- |
-| Ters sıra / 2 bayt | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
-| Ters sıra / SNI | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
-| Ters sıra + yanlış SEQ | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
-| Ters sıra + yanlış checksum | 200 × 2 | 200 × 2 | 200 × 2 |
-| Ters sıra + checksum ve SEQ ayrı paketleri | 200 × 2 | 200 × 2 | 200 × 2 |
-| Ters sıra + TTL 3 ve SEQ koruması | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
+| Reverse order / 2 bytes | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
+| Reverse order / SNI | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
+| Reverse order + wrong SEQ | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
+| Reverse order + wrong checksum | 200 × 2 | 200 × 2 | 200 × 2 |
+| Reverse order + separate checksum and SEQ packets | 200 × 2 | 200 × 2 | 200 × 2 |
+| Reverse order + TTL 3 and SEQ safeguard | 200 × 2 | 35 / 0 × 2 | 35 / 0 × 2 |
 
-## Motor kapalı/açık doğrulaması
+## Engine off/on verification
 
-İki tur **kapalı → ters sıra/checksum açık** karşılaştırması yapıldı. Her aşamada yeni curl süreci, IPv4, HTTP/1.1 GET, `--noproxy '*'`, 6 saniye bağlantı ve 12 saniye toplam sınır kullanıldı. Sertifika kontrolü kapatılmadı; gövde/başlık/cookie saklanmadı.
+Two rounds of an **off → reverse order/checksum on** comparison were done. Each stage used a new curl process, IPv4, HTTP/1.1 GET, `--noproxy '*'`, a 6-second connection limit and a 12-second total limit. Certificate checking was not turned off; bodies/headers/cookies were not stored.
 
-| Hedef | Kapalı, her iki tur | Açık, her iki tur |
+| Target | Off, both rounds | On, both rounds |
 | --- | --- | --- |
 | https://www.cloudflare.com/ | 200 | 200 |
 | https://discord.com/ | TLS reset | 200 |
@@ -27,18 +27,18 @@ Her hedefte iki bağımsız curl HTTP/1.1 HEAD isteği, IPv4, normal TLS sertifi
 | https://discord.com/api/v10/gateway | TLS reset | 200 |
 | https://users.roblox.com/v1/users/1 | TLS reset | 200 |
 
-Ham yerel ölçümler: `.artifacts/live-test/v03/`, GET karşılaştırması `get-confirmation.json`. Bu dosyalarda yalnızca sabit açık test URL'leri, hata/kod ve süreler var. Paket yakalama dosyası veya ziyaret geçmişi üretilmedi. Önceki tanıda sistem DNS ve Cloudflare DoH adresleri eşleşti; doğrulanmış IP ile eski SNI profilinde istekler yine başarısız oldu. Sistem DNS/proxy ayarı değiştirilmedi.
+Raw local measurements: `.artifacts/live-test/v03/`, GET comparison `get-confirmation.json`. These files contain only fixed public test URLs, errors/codes and durations. No packet capture file or browsing history was produced. In the earlier diagnosis, the system DNS and Cloudflare DoH addresses matched; with a verified IP, requests still failed on the old SNI profile. The system DNS/proxy settings were not changed.
 
-Etkin bırakılan ayarlar: `reverse_tls_split`, `wrong_checksum`, yeniden birleştirme kapalı, `autoConnect=false`. Birleşik sahte mod da çalıştı ancak ek ikinci pakete ihtiyaç görülmedi. Son karşılaştırma anlık görüntüsünde 5 yakalanan/5 bölünen/5 sahte paket, 0 motor hatası, 0 bekleyen akış ve 0 tampon baytı vardı. Bunlar motor sayacı; uygulama başarısının kanıtı yukarıdaki HTTPS yanıtlarıdır.
+Settings left active: `reverse_tls_split`, `wrong_checksum`, reassembly off, `autoConnect=false`. The combined fake mode also worked, but the additional second packet was not found necessary. The last comparison snapshot had 5 captured/5 split/5 fake packets, 0 engine errors, 0 pending flows and 0 buffered bytes. These are engine counters; the evidence of application success is the HTTPS responses above.
 
-## Kapsam sınırları ve tekrar
+## Scope limits and repeating
 
-Discord oturum açma, WebSocket oturum sürekliliği, ses/video; Roblox istemcisi, oyun indirme/katılma ve UDP oyun trafiği test edilmedi. IPv6 canlı testi ve diğer ISS'lerde test yapılmadı. Yeniden birleştirme bu başarılı profilde kapalıydı; saha başarısı reassembly başarısı olarak sunulmamalı. GoodbyeDPI çalıştırılmadığından karşılaştırmalı performans üstünlüğü çıkarılamaz.
+Discord sign-in, WebSocket session continuity, voice/video; the Roblox client, downloading/joining a game and UDP game traffic were not tested. No live IPv6 test and no tests on other ISPs were done. Reassembly was off in this successful profile; the field success must not be presented as reassembly success. Because GoodbyeDPI was not run, no comparative performance advantage can be inferred.
 
-Yeni sürüm arayüz ve hizmet birlikte kullanılmalıdır. Motor açıkken profil değiştirilemez. Yeniden ölçüm için, proje kökünde:
+The interface and service of the new version must be used together. The profile cannot be changed while the engine is on. To measure again, at the project root:
 
 ```powershell
 .\scripts\probe-https.ps1 -Label current -IpVersion 4 -Method GET -IncludeApi -Repetitions 2
 ```
 
-Bu betik yalnızca sabit açık hedefleri test eder; motor ayarlarını değiştirmez. Bir hedef başarısızsa bunu genel internet kesintisi veya kesin DPI kanıtı olarak yorumlamayın.
+This script tests only fixed public targets; it does not change the engine settings. If a target fails, do not interpret this as a general internet outage or as definite proof of DPI.

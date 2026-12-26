@@ -17,6 +17,7 @@ async fn execute() -> Result<(), String> {
         [verb] if verb == "status" => Command::Status,
         [verb] if verb == "start" => Command::Start,
         [verb] if verb == "stop" => Command::Stop,
+        [verb] if verb == "tune" => Command::Tune,
         [verb, profile] if verb == "profile" => {
             let (strategy, reassembly, mode) = match profile.as_str() {
                 "sni" => ((SplitAt::Sni, SplitOrder::Normal), false, FakeMode::Off),
@@ -75,7 +76,7 @@ async fn execute() -> Result<(), String> {
         }
         _ => {
             return Err(
-                "Usage: control status | start | stop | auto | dns <off|cloudflare|quad9|google> | profile <name>"
+                "Usage: control status | start | stop | tune | auto | dns <off|cloudflare|quad9|google> | profile <name>"
                     .into(),
             )
         }

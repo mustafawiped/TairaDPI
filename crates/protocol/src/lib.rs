@@ -2,9 +2,9 @@
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const SERVICE_NAME: &str = "TairaDPI";
-pub const PIPE_NAME: &str = r"\\.\pipe\TairaDPI.v3";
+pub const PIPE_NAME: &str = r"\\.\pipe\TairaDPI.v4";
 pub const MAX_FRAME: usize = 4096;
 // FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE.
 // FILE_READ_ATTRIBUTES is required when registering the pipe with Windows IOCP.
@@ -67,7 +67,7 @@ impl Default for Profile {
 impl Profile {
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=32).contains(&self.fake_ttl) {
-            return Err("Sahte paket TTL değeri 1–32 arasında olmalıdır.".into());
+            return Err("The fake packet TTL must be between 1 and 32.".into());
         }
         Ok(())
     }
@@ -167,7 +167,7 @@ pub fn parse_stored_settings(text: &str) -> Result<(Settings, bool), String> {
         settings.validate()?;
         return Ok((settings, true));
     }
-    Err("Hizmet ayarları geçersiz.".into())
+    Err("The service settings are invalid.".into())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -181,6 +181,8 @@ pub enum Command {
     Status,
     Start,
     Stop,
+    /// Measures the network again and selects the Auto method's profile.
+    Tune,
     Configure(Settings),
 }
 
@@ -211,6 +213,43 @@ pub struct DnsStatus {
     pub passed: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TuningState {
+    /// No measurement has selected a profile yet; Auto runs the default one.
+    #[default]
+    Needed,
+    Running,
+    /// Auto runs the profile a measurement selected.
+    Ready,
+}
+
+/// How the last measurement since the service started ended.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TuningResult {
+    Selected,
+    /// The selected profile works but delays new connections.
+    Slow,
+    /// None of the test sites is blocked on this network.
+    NotBlocked,
+    /// No profile opened the blocked sites.
+    NotFound,
+    /// The control site could not be reached.
+    Unreachable,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Tuning {
+    pub state: TuningState,
+    /// The candidate being tried, from 1; 0 while the network itself is measured.
+    pub step: u8,
+    pub steps: u8,
+    pub result: Option<TuningResult>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Snapshot {
@@ -227,6 +266,7 @@ pub struct Snapshot {
     pub settings: Settings,
     pub profile: Profile,
     pub dns: DnsStatus,
+    pub tuning: Tuning,
     pub driver_ready: bool,
     pub message: Option<String>,
 }
@@ -308,31 +348,31 @@ pub async fn call(command: Command) -> Result<Response, String> {
     };
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
     tokio::time::timeout(Duration::from_secs(5), async {
-        let mut client = loop {
-            // SECURITY_IDENTIFICATION stops a pipe impersonator from acquiring our user token.
-            match open_local_pipe(PIPE_NAME) {
-                Ok(pipe) => break pipe,
-                Err(e) if e.raw_os_error() == Some(231) => {
-                    tokio::time::sleep(Duration::from_millis(50)).await
+        let mut client =
+            loop {
+                // SECURITY_IDENTIFICATION stops a pipe impersonator from acquiring our user token.
+                match open_local_pipe(PIPE_NAME) {
+                    Ok(pipe) => break pipe,
+                    Err(e) if e.raw_os_error() == Some(231) => {
+                        tokio::time::sleep(Duration::from_millis(50)).await
+                    }
+                    Err(_) => return Err(
+                        "The TairaDPI service could not be reached. Check that it is installed."
+                            .into(),
+                    ),
                 }
-                Err(_) => {
-                    return Err(
-                        "TairaDPI hizmetine ulaşılamadı. Hizmet kurulumunu kontrol edin.".into(),
-                    )
-                }
-            }
-        };
+            };
         let status = {
             // SCM handles must be closed on this thread before the next await.
             let manager =
                 ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-                    .map_err(|_| "Hizmet yöneticisine erişilemedi.")?;
+                    .map_err(|_| "The service manager could not be reached.")?;
             let service = manager
                 .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
-                .map_err(|_| "TairaDPI hizmeti kurulu değil.")?;
+                .map_err(|_| "The TairaDPI service is not installed.")?;
             service
                 .query_status()
-                .map_err(|_| "Hizmet kimliği doğrulanamadı.")?
+                .map_err(|_| "The identity of the service could not be verified.")?
         };
         let mut pid = 0;
         // SAFETY: the pipe remains alive; pid points to a writable u32.
@@ -341,33 +381,33 @@ pub async fn call(command: Command) -> Result<Response, String> {
             || pid == 0
             || status.current_state != ServiceState::Running
         {
-            return Err("IPC sunucusunun Windows hizmeti kimliği doğrulanamadı.".into());
+            return Err("The IPC server could not be verified as the Windows service.".into());
         }
         let bytes = serde_json::to_vec(&Request {
             version: VERSION,
             command,
         })
-        .map_err(|_| "Komut kodlanamadı.")?;
+        .map_err(|_| "The command could not be encoded.")?;
         write_frame(&mut client, &bytes)
             .await
-            .map_err(|_| "Komut gönderilemedi.")?;
+            .map_err(|_| "The command could not be sent.")?;
         let frame = read_frame(&mut client)
             .await
-            .map_err(|_| "Hizmet yanıtı okunamadı.")?;
+            .map_err(|_| "The answer of the service could not be read.")?;
         let response: Response =
-            serde_json::from_slice(&frame).map_err(|_| "Geçersiz hizmet yanıtı.")?;
+            serde_json::from_slice(&frame).map_err(|_| "The service sent an invalid answer.")?;
         if response.version != VERSION {
-            return Err("Hizmet ve arayüz sürümleri uyumsuz.".into());
+            return Err("The versions of the service and the interface do not match.".into());
         }
         // Acknowledge receipt before the server disconnects its reusable pipe instance.
         client
             .write_all(&[1])
             .await
-            .map_err(|_| "Hizmet yanıtı onaylanamadı.")?;
+            .map_err(|_| "The answer of the service could not be confirmed.")?;
         Ok(response)
     })
     .await
-    .map_err(|_| "Hizmet yanıtı zaman aşımına uğradı.".to_string())?
+    .map_err(|_| "The service did not answer in time.".to_string())?
 }
 
 #[cfg(test)]
@@ -453,6 +493,12 @@ mod tests {
                 fallback: u64::MAX,
                 passed: u64::MAX,
             },
+            tuning: Tuning {
+                state: TuningState::Running,
+                step: u8::MAX,
+                steps: u8::MAX,
+                result: Some(TuningResult::Unreachable),
+            },
             message: Some("ğ".repeat(400)),
             ..Snapshot::default()
         };
@@ -507,18 +553,19 @@ mod tests {
     #[test]
     fn rejects_arbitrary_commands_and_settings() {
         assert!(serde_json::from_str::<Request>(
-            r#"{"version":3,"command":{"type":"shell","value":"cmd"}}"#
+            r#"{"version":4,"command":{"type":"shell","value":"cmd"}}"#
         )
         .is_err());
         assert!(
             serde_json::from_str::<Settings>(r#"{"autoConnect":true,"dllPath":"evil"}"#).is_err()
         );
         for value in [
-            r#"{"version":3,"version":3,"command":{"type":"status"}}"#,
-            r#"{"version":3,"command":{"type":"start"},"path":"anything"}"#,
-            r#"{"version":3,"command":{"type":"status","value":"anything"}}"#,
-            r#"{"version":3,"command":{"type":"configure","value":{"autoConnect":true,"strategy":"sni_split"}}}"#,
-            r#"{"version":3,"command":{"type":"configure","value":{"autoConnect":true,"strategy":"custom"}}}"#,
+            r#"{"version":4,"version":4,"command":{"type":"status"}}"#,
+            r#"{"version":4,"command":{"type":"start"},"path":"anything"}"#,
+            r#"{"version":4,"command":{"type":"status","value":"anything"}}"#,
+            r#"{"version":4,"command":{"type":"tune","value":"example.com"}}"#,
+            r#"{"version":4,"command":{"type":"configure","value":{"autoConnect":true,"strategy":"sni_split"}}}"#,
+            r#"{"version":4,"command":{"type":"configure","value":{"autoConnect":true,"strategy":"custom"}}}"#,
         ] {
             assert!(
                 serde_json::from_str::<Request>(value).is_err(),

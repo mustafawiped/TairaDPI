@@ -1,25 +1,25 @@
-# TairaDPI motor ölçümü ve sınırları
+# TairaDPI engine measurement and its limits
 
-Bu belge paket ayrıştırma ve bölme motorunun tekrarlanabilir mikro ölçümünü açıklar. Sonuçlar **internet hızı, gerçek WinDivert kapasitesi, DPI aşma başarı oranı veya GoodbyeDPI karşılaştırması değildir**. Henüz iki ürünün aynı ağda karşılaştırıldığı bir test yapılmadı.
+This document describes the repeatable micro-benchmark of the packet parsing and splitting engine. The results **are not internet speed, real WinDivert capacity, a DPI bypass success rate or a GoodbyeDPI comparison**. No test comparing the two products on the same network has been done yet.
 
-0.2 akış işlemcisi ve yeni mikro ölçümü: [ADVANCED-ENGINE.md](ADVANCED-ENGINE.md). Aşağıdaki tablo 0.1 paket bölme yordamının tarihsel ölçümüdür; güncel tam işlemci performansı olarak kullanılmamalıdır.
+The 0.2 stream processor and its new micro-benchmark: [ADVANCED-ENGINE.md](ADVANCED-ENGINE.md). The table below is the historical measurement of the 0.1 packet splitting routine; it must not be used as the performance of the current full processor.
 
-## Tasarım
+## Design
 
-- Varsayılan WinDivert filtresi yalnızca giden TCP/443 üzerinde TLS ClientHello başlangıcına benzeyen paketleri kullanıcı alanına alır. Normal TLS uygulama verisi filtre dışında kalır; ilgisiz verinin aynı bayt desenini taşıması aday olarak yakalanmasına yol açabilir.
-- Bir alım tamponu ve iki çıktı tamponu başta ayrılır: her biri en fazla 65.575 bayt, toplam yaklaşık 192 KiB paket depolaması. 0.2 ayrıca yaklaşık 16 KiB birleştirme çalışma alanı, sahte paket tamponu, metadata ve mod açıkken en fazla 2 MiB saklanan paket baytı kullanır. İşçi tek iş parçacığı kullanır. Bu değerler tüm süreç belleğini kapsamaz.
-- SNI metne dönüştürülmez; ayrıştırıcı yalnızca bölme ofseti üretir. Alan adı, IP adresi ve paket içeriği günlük veya geçmiş olarak tutulmaz. Ham paket baytları yeniden kullanılan tamponlarda geçici olarak bulunur.
-- Çıktı kapasiteleri önceden ayrıldığında bölme yolunda ek heap tahsisi yoktur. İşçi biterken `zeroize` tamponların tüm kapasitesini temizler. İşletim sistemi sayfalaması, zorla süreç sonlandırma veya sistem çökmesi için tam bellek gizliliği garantisi verilmez.
-- TCP sıra numarası, FIN/PSH/CWR bayrakları, IPv4 uzunluğu/kimliği ve IPv4/TCP sağlama toplamları yeniden hesaplanır. Sağlama toplamı döngüsü tam 16 bit çiftler üzerinde çalışır; tek kalan bayt ayrı işlenir. WinDivert gönderiminde aynı sağlama toplamı ikinci kez hesaplanmaz.
-- Çekirdek kuyruğu 2.048 paket, 4 MiB ve 512 ms ile sınırlandırılır. Durdurmada yeni yakalama kapanır ve bekleyen paketler değiştirilmeden geri verilir. İşlem hatasında yakalama kapatılır; hatasız bağlantı devamı garantisi yoktur. Başarısız sürücü I/O'sunun çekirdek düzeyinde takılıp kalması sahada henüz denenmedi.
-- Arayüz görünürken durumu 2,5 saniyede bir sorar. Sorgular çakışmaz; pencere gizliyken sorgu yapılmaz.
-- DLL ve sürücü SHA-256 değerleri doğrulanır. Doğrulanan dosyalar DLL ömrü boyunca yazma/silme/yeniden adlandırmaya kapalı paylaşım kipinde açık tutulur; son dosya bileşenindeki reparse point reddedilir. Üst dizin güvenliği kurulumun Windows ACL korumasına dayanır.
+- The default WinDivert filter brings to user space only outgoing TCP/443 packets that look like the start of a TLS ClientHello. Normal TLS application data stays outside the filter; unrelated data that carries the same byte pattern may be captured as a candidate.
+- One receive buffer and two output buffers are allocated up front: at most 65,575 bytes each, about 192 KiB of packet storage in total. 0.2 also uses a reassembly workspace of about 16 KiB, a fake packet buffer, metadata and, while the mode is on, at most 2 MiB of stored packet bytes. The worker uses a single thread. These values do not cover the memory of the whole process.
+- The SNI is not converted to text; the parser only produces a split offset. Domain names, IP addresses and packet content are not kept as a log or history. Raw packet bytes are held temporarily in reused buffers.
+- When output capacities are allocated in advance, the split path has no additional heap allocation. When the worker ends, `zeroize` clears the full capacity of the buffers. No complete memory privacy guarantee is given for operating system paging, forced process termination or a system crash.
+- The TCP sequence number, FIN/PSH/CWR flags, IPv4 length/identification and IPv4/TCP checksums are recalculated. The checksum loop works on full 16-bit pairs; a single remaining byte is handled separately. The same checksum is not calculated a second time in the WinDivert send.
+- The kernel queue is limited to 2,048 packets, 4 MiB and 512 ms. On stop, new capture is closed and pending packets are returned unchanged. On a processing error, capture is closed; there is no guarantee that connections continue without errors. Failed driver I/O hanging at kernel level has not been tried in the field yet.
+- While visible, the interface asks for the status every 2.5 seconds. Queries do not overlap; no queries are made while the window is hidden.
+- The SHA-256 values of the DLL and the driver are verified. The verified files are kept open for the lifetime of the DLL in a sharing mode that denies writing/deleting/renaming; a reparse point in the last file component is rejected. The security of the parent directory relies on the Windows ACL protection of the installation.
 
-TLS üst sınırı ve ClientHello yapısı [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1), alım/gönderim ve kuyruk davranışı [WinDivert 2.2 belgesi](https://reqrypt.org/windivert-doc.html) ile karşılaştırıldı.
+The TLS upper limit and ClientHello structure were checked against [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.1), and the receive/send and queue behaviour against the [WinDivert 2.2 documentation](https://reqrypt.org/windivert-doc.html).
 
-## Tekrarlama
+## Repeating it
 
-Depo kökünde PowerShell:
+In PowerShell at the repository root:
 
 ```powershell
 . ./scripts/toolchain.ps1
@@ -28,41 +28,41 @@ cargo test -p taira-engine -- --ignored
 cargo bench -p taira-engine --bench packet
 ```
 
-İkinci komut grubu doğrulanmış `vendor/windivert` dosyalarını gerektirir. DLL'nin filtre derleme ve sağlama toplamı yardımcılarını çağırır, dosya kilitlerini sınar; **`WinDivertOpen` çağırmaz, sürücü kurmaz, canlı paket yakalamaz**. Mikro ölçüm de sürücü yüklemez.
+The second group of commands requires the verified `vendor/windivert` files. It calls the DLL's filter compilation and checksum helpers and tests the file locks; **it does not call `WinDivertOpen`, install the driver or capture live packets**. The micro-benchmark does not load the driver either.
 
-`tests/support/mod.rs` sentetik ClientHello oluşturur: GREASE, SNI, supported groups, imza algoritmaları, ALPN, supported versions, X25519 key share ve padding uzantıları vardır. `benchmark.example.org` ve dokümantasyon için ayrılan IP adresleri kullanılır. Gerçek trafik kaydı içermez. Kaynak paketin sağlama toplamları kasıtlı olarak boş bırakılmıştır; bu ölçüm girdi doğrulaması değil, çıktı sağlama toplamının hesaplanmasını içerir.
+`tests/support/mod.rs` creates a synthetic ClientHello: it has GREASE, SNI, supported groups, signature algorithms, ALPN, supported versions, X25519 key share and padding extensions. `benchmark.example.org` and IP addresses reserved for documentation are used. It contains no real traffic recording. The checksums of the source packet are deliberately left empty; this measurement includes calculating the output checksum, not validating the input.
 
-Her vaka 100 ms ısınma, ardından 31 zamanlı batch çalıştırır. Batch boyutu ısınmada belirlenir; `black_box` girdilerin ve çıktıların atılmasını engeller. P50/P95, **batch ortalamalarının** yüzdelikleridir; tek paket gecikmesi yüzdelikleri değildir. İki çıktı kopyası, ayrıştırma ve sağlama toplamı hesapları ölçüme dahildir. Sayaçlar, sürücü, sistem çağrıları, ağ kartı ve masaüstü arayüzü dahil değildir.
+Each case runs a 100 ms warm-up, then 31 timed batches. The batch size is determined during warm-up; `black_box` prevents inputs and outputs from being discarded. P50/P95 are percentiles of **batch averages**; they are not percentiles of single-packet latency. The two output copies, parsing and checksum calculations are included in the measurement. Counters, the driver, system calls, the network card and the desktop interface are not included.
 
-## Yerel sonuç — 17 Eylül 2026
+## Local result — 17 September 2026
 
-AMD Ryzen 5 7500F, Windows 10 build 19045, Rust 1.98.1, x86_64 MSVC, Cargo bench optimize derlemesi, thin LTO ve tek codegen unit. CPU affinity veya güç kipi sabitlenmedi; paylaşılan geliştirme makinesinde tek koşu. Güven aralığı veya farklı donanım genellemesi yoktur.
+AMD Ryzen 5 7500F, Windows 10 build 19045, Rust 1.98.1, x86_64 MSVC, Cargo bench optimised build, thin LTO and a single codegen unit. CPU affinity and power mode were not pinned; single run on a shared development machine. There is no confidence interval and no generalisation to other hardware.
 
-| Paket | TLS yükü | Strateji | Girdi baytı | P50 ns/paket | P95 ns/paket | CPU içinde milyon paket/sn |
+| Packet | TLS payload | Strategy | Input bytes | P50 ns/packet | P95 ns/packet | Million packets/s in CPU |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
-| IPv4 | 512 | SNI | 552 | 89,7 | 100,7 | 11,15 |
-| IPv4 | 512 | Kayıt başlangıcı | 552 | 87,3 | 100,6 | 11,45 |
-| IPv4 | 1.400 | SNI | 1.440 | 150,6 | 176,4 | 6,64 |
-| IPv4 | 1.400 | Kayıt başlangıcı | 1.440 | 164,3 | 259,1 | 6,08 |
-| IPv6 | 512 | SNI | 572 | 80,2 | 105,7 | 12,46 |
-| IPv6 | 512 | Kayıt başlangıcı | 572 | 89,2 | 97,4 | 11,21 |
-| IPv6 | 1.400 | SNI | 1.460 | 133,2 | 157,5 | 7,51 |
-| IPv6 | 1.400 | Kayıt başlangıcı | 1.460 | 148,5 | 165,7 | 6,73 |
+| IPv4 | 512 | SNI | 552 | 89.7 | 100.7 | 11.15 |
+| IPv4 | 512 | Record start | 552 | 87.3 | 100.6 | 11.45 |
+| IPv4 | 1,400 | SNI | 1,440 | 150.6 | 176.4 | 6.64 |
+| IPv4 | 1,400 | Record start | 1,440 | 164.3 | 259.1 | 6.08 |
+| IPv6 | 512 | SNI | 572 | 80.2 | 105.7 | 12.46 |
+| IPv6 | 512 | Record start | 572 | 89.2 | 97.4 | 11.21 |
+| IPv6 | 1,400 | SNI | 1,460 | 133.2 | 157.5 | 7.51 |
+| IPv6 | 1,400 | Record start | 1,460 | 148.5 | 165.7 | 6.73 |
 
-Reddedilen uygulama verisi ve eksik IP paketi vakaları sırasıyla 4,8 ve 3,8 ns P50 batch ortalaması verdi; bu vakalar baytların tamamını okumadığı için bunlardan bant genişliği sonucu çıkarılmaz. Benchmark çıktısındaki `input_MiB_per_second` sadece işlenen giriş uzunluğunun matematiksel oranıdır, ağ bant genişliği değildir.
+The rejected application data and incomplete IP packet cases gave P50 batch averages of 4.8 and 3.8 ns respectively; because these cases do not read all the bytes, no bandwidth conclusion can be drawn from them. `input_MiB_per_second` in the benchmark output is only the arithmetic ratio of the processed input length, not network bandwidth.
 
-## Doğrulama
+## Validation
 
-- IPv4/IPv6, iki strateji, yeniden birleştirmenin özgün veriye eşitliği, sıra numarası taşması, TCP bayrakları ve sağlama toplamları.
-- Tüm kesilme noktaları, bozuk iç uzunluklar, 16 KiB TLS plaintext sınırı, boş/tekrarlı SNI ve desteklenmeyen TCP seçenekleri.
-- Rastgele 0–70.000 bayt girdilerde panic olmaması ve değiştirilen ClientHello girdilerinde sınırların korunması için property testleri.
-- Maksimum paket uzunluğu ve tek/çift kuyruk uzunluklarında vektörleştirilebilir sağlama toplamı döngüsünün bağımsız skaler toplamla uyuşması.
-- 8.000 geçerli/geçersiz ayrıştırma çağrısını kapsayan thread-local allocator sayacı: **0 heap tahsisi**.
-- Gerçek, hash ile sabitlenmiş WinDivert DLL'sinin filtreyi kabul etmesi ve üretilen IPv4/IPv6 sağlama toplamlarıyla uyuşması.
-- Değiştirilmiş DLL reddi; DLL/sürücü kilitlerinin yükleme boyunca yazma ve silmeyi engellemesi, unload sonrasında serbest kalması.
+- IPv4/IPv6, two strategies, equality of the reassembly with the original data, sequence number wraparound, TCP flags and checksums.
+- All truncation points, malformed inner lengths, the 16 KiB TLS plaintext limit, empty/repeated SNI and unsupported TCP options.
+- Property tests for no panics on random 0–70,000-byte inputs and for limits being preserved on modified ClientHello inputs.
+- Agreement of the vectorisable checksum loop with an independent scalar sum at the maximum packet length and at odd/even tail lengths.
+- A thread-local allocator counter covering 8,000 valid/invalid parse calls: **0 heap allocations**.
+- The real, hash-pinned WinDivert DLL accepting the filter and agreeing with the generated IPv4/IPv6 checksums.
+- Rejection of a modified DLL; the DLL/driver locks preventing writing and deletion while loaded, and being released after unload.
 
-## Kapsam dışında kalanlar
+## Out of scope
 
-0.2, ilk TLS kaydı için isteğe bağlı sınırlı TCP yeniden birleştirmesi yapar. Birden çok TLS kaydına yayılan/çok büyük ClientHello, IPv4 seçenekleri, IPv6 uzantıları ve TCP-AO/MD5 taşıyan paketler değiştirilmeden geçer. Yeni modun TCP/443 veri paketlerini de yakalaması ek sürücü maliyeti getirir; buradaki eski CPU tablosu bunu ölçmez. QUIC/UDP, DNS engeli, IP tabanlı engel ve ECH içindeki gerçek alan adının işlenmesi desteklenmez. `TlsRecordSplit` adı, TLS kaydının başlangıcından TCP segmentine bölmeyi ifade eder; TLS kayıt baytları yeniden yazılmaz.
+0.2 performs optional bounded TCP reassembly for the first TLS record. A ClientHello that spans multiple TLS records/is very large, IPv4 options, IPv6 extensions and packets carrying TCP-AO/MD5 pass through unchanged. The new mode also captures TCP/443 data packets, which adds driver cost; the old CPU table here does not measure it. QUIC/UDP, DNS blocking, IP-based blocking and processing of the real domain name inside ECH are not supported. The name `TlsRecordSplit` refers to splitting into TCP segments from the start of the TLS record; TLS record bytes are not rewritten.
 
-Bir sonraki performans kararı kontrollü test ağında WinDivert alım/gönderim gecikmesi, bağlantı başarı oranı, CPU/bellek kullanımı, durdurma sırasında paket kaybı ve aynı koşullardaki GoodbyeDPI ölçümüyle verilmelidir. Bu veriler olmadan “kat kat hızlı” ya da “her engeli aşar” iddiası doğru olmaz.
+The next performance decision should be made with WinDivert receive/send latency, connection success rate, CPU/memory use, packet loss during stop and a GoodbyeDPI measurement under the same conditions, all on a controlled test network. Without this data, a claim of "many times faster" or "bypasses every block" would not be correct.

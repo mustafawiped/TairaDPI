@@ -6,8 +6,8 @@ describe('Sheet', () => {
   it('closes on Escape after focus has fallen to the page body', () => {
     const onClose = vi.fn();
     render(
-      <Sheet title="Ayarlar" onClose={onClose}>
-        <p>İçerik</p>
+      <Sheet title="Settings" onClose={onClose}>
+        <p>Content</p>
       </Sheet>,
     );
     // Chromium drops focus to the body when the focused control becomes disabled.
@@ -27,8 +27,8 @@ describe('Sheet', () => {
     document.addEventListener('keydown', claim, true);
     try {
       render(
-        <Sheet title="Ayarlar" onClose={onClose}>
-          <p>İçerik</p>
+        <Sheet title="Settings" onClose={onClose}>
+          <p>Content</p>
         </Sheet>,
       );
       fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -45,8 +45,8 @@ describe('Sheet', () => {
     const onClose = vi.fn();
     render(
       <div inert>
-        <Sheet title="Ayarlar" onClose={onClose}>
-          <p>İçerik</p>
+        <Sheet title="Settings" onClose={onClose}>
+          <p>Content</p>
         </Sheet>
       </div>,
     );

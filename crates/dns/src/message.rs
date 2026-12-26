@@ -1,5 +1,5 @@
 //! DNS message parsing and TTL policy. Only what the guard needs; no general-purpose decoder.
-use std::ops::Range;
+use std::{net::Ipv4Addr, ops::Range};
 
 /// Longest time any answer is cached or aged against.
 pub const MAX_TTL: u32 = 300;
@@ -217,6 +217,23 @@ fn walk_records(msg: &[u8], mut visit: impl FnMut(usize, u16, usize)) -> Option<
         }
     }
     (pos <= msg.len()).then_some(())
+}
+
+/// The first A record in the answer section of a NOERROR reply; `None` when it is malformed.
+pub fn first_a(answer: &[u8]) -> Option<Ipv4Addr> {
+    if rcode(answer)? != 0 {
+        return None;
+    }
+    let mut found = None;
+    walk_records(answer, |section, rtype, ttl_pos| {
+        // The TTL is followed by the two-byte data length and the data.
+        if let (0, 1, None, Some(&[0, 4, a, b, c, d])) =
+            (section, rtype, found, answer.get(ttl_pos + 4..ttl_pos + 10))
+        {
+            found = Some(Ipv4Addr::new(a, b, c, d));
+        }
+    })?;
+    found
 }
 
 fn ttl_at(msg: &[u8], pos: usize) -> u32 {

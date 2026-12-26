@@ -1,6 +1,6 @@
 use std::{ffi::OsString, os::windows::ffi::OsStrExt, time::Duration};
 use taira_protocol::{
-    parse_stored_settings, read_frame, write_frame, Command, Request, Settings, MAX_FRAME,
+    parse_stored_settings, read_frame, write_frame, Command, Profile, Request, Settings, MAX_FRAME,
     PIPE_CLIENT_ACCESS, PIPE_NAME, SERVICE_NAME, VERSION,
 };
 use tokio::io::AsyncReadExt;
@@ -32,6 +32,10 @@ const REGISTRY: &str = r"SYSTEM\CurrentControlSet\Services\TairaDPI\Parameters";
 #[path = "controller.rs"]
 mod controller;
 use controller::Controller;
+#[path = "probe.rs"]
+mod probe;
+#[path = "tuner.rs"]
+mod tuner;
 define_windows_service!(service_main, run_service);
 
 pub fn dispatch() -> Result<(), String> {
@@ -79,9 +83,9 @@ fn run_service(_: Vec<OsString>) {
     let outcome = (|| -> Result<(), String> {
         let sid = std::env::args()
             .find_map(|arg| arg.strip_prefix("--owner-sid=").map(str::to_owned))
-            .ok_or("Hizmet sahibi SID eksik.")?;
+            .ok_or("The SID of the service owner is missing.")?;
         if !valid_sid(&sid) {
-            return Err("Geçersiz hizmet sahibi SID.".into());
+            return Err("The SID of the service owner is invalid.".into());
         }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -130,12 +134,12 @@ fn valid_sid(sid: &str) -> bool {
 fn read_settings() -> Result<Settings, String> {
     let key = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags(REGISTRY, KEY_READ)
-        .map_err(|_| "Hizmet ayarları okunamadı.")?;
+        .map_err(|_| "The service settings could not be read.")?;
     let value: String = key
         .get_value("Settings")
-        .map_err(|_| "Hizmet ayarları eksik.")?;
+        .map_err(|_| "The service settings are missing.")?;
     if value.len() > MAX_FRAME {
-        return Err("Hizmet ayarları boyut sınırını aşıyor.".into());
+        return Err("The service settings exceed the size limit.".into());
     }
     let (settings, migrated) = parse_stored_settings(&value)?;
     if migrated {
@@ -147,13 +151,43 @@ fn read_settings() -> Result<Settings, String> {
 
 fn save_settings(settings: &Settings) -> Result<(), String> {
     settings.validate()?;
-    let value = serde_json::to_string(settings).map_err(|_| "Ayarlar kodlanamadı.")?;
+    let value =
+        serde_json::to_string(settings).map_err(|_| "The settings could not be encoded.")?;
     let key = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags(REGISTRY, KEY_SET_VALUE)
-        .map_err(|_| "Hizmet ayarları yazılamadı.")?;
+        .map_err(|_| "The service settings could not be written.")?;
     // A single registry value update commits both settings together.
     key.set_value("Settings", &value)
-        .map_err(|_| "Ayarlar kaydedilemedi.".into())
+        .map_err(|_| "The settings could not be saved.".into())
+}
+
+/// The profile the last measurement selected. A missing or damaged value means none did.
+fn read_tuning() -> Option<Profile> {
+    let value: String = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(REGISTRY, KEY_READ)
+        .ok()?
+        .get_value("Tuning")
+        .ok()?;
+    parse_tuning(&value)
+}
+
+fn parse_tuning(value: &str) -> Option<Profile> {
+    if value.len() > MAX_FRAME {
+        return None;
+    }
+    serde_json::from_str::<Profile>(value)
+        .ok()
+        .filter(|profile| profile.validate().is_ok())
+}
+
+fn save_tuning(profile: &Profile) -> Result<(), String> {
+    const FAILED: &str = "The tuning result could not be saved.";
+    let value = serde_json::to_string(profile).map_err(|_| FAILED)?;
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags(REGISTRY, KEY_SET_VALUE)
+        .map_err(|_| FAILED)?
+        .set_value("Tuning", &value)
+        .map_err(|_| FAILED.into())
 }
 
 fn create_pipe(sid: &str, name: &str, first_instance: bool) -> Result<NamedPipeServer, String> {
@@ -182,7 +216,7 @@ fn pipe_with_security(
         )
     } == 0
     {
-        return Err("IPC erişim listesi oluşturulamadı.".into());
+        return Err("The IPC access list could not be created.".into());
     }
     let attributes = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -208,7 +242,9 @@ fn pipe_with_security(
     unsafe {
         LocalFree(descriptor);
     }
-    pipe_result.map_err(|_| "IPC kanalı açılamadı; aynı adlı başka bir kanal olabilir.".into())
+    pipe_result.map_err(|_| {
+        "The IPC channel could not be opened; another channel may have the same name.".into()
+    })
 }
 
 async fn serve(
@@ -220,7 +256,7 @@ async fn serve(
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let directory = exe
         .parent()
-        .ok_or("Hizmet dizini bulunamadı.")?
+        .ok_or("The service folder could not be found.")?
         .to_path_buf();
     let mut pipe = create_pipe(sid, PIPE_NAME, true)?;
     let (controller, initialized) = Controller::launch(directory)?;
@@ -233,7 +269,7 @@ async fn serve(
         tokio::select! {
             biased;
             _ = stop.changed() => return Ok(()),
-            result = &mut initialized => { result.map_err(|_| "Kontrol iş parçacığı başlatılamadı.")??; break; }
+            result = &mut initialized => { result.map_err(|_| "The control thread could not start.")??; break; }
             _ = startup_ticks.tick() => {
                 pending(ServiceState::StartPending, startup_checkpoint);
                 startup_checkpoint = startup_checkpoint.saturating_add(1);
@@ -247,7 +283,7 @@ async fn serve(
         tokio::select! {
             biased;
             _ = stop.changed() => break,
-            connected = pipe.connect() => { connected.map_err(|_| "IPC bağlantısı kurulamadı.")?; }
+            connected = pipe.connect() => { connected.map_err(|_| "The IPC connection could not be made.")?; }
         }
         let transaction = async {
             let frame = read_frame(&mut pipe).await.map_err(|_| ())?;
@@ -255,7 +291,7 @@ async fn serve(
             let incompatible = request.version != VERSION;
             let command = if incompatible { Command::Status } else { request.command };
             let mut response = controller.request(command).await.map_err(|_| ())?;
-            if incompatible { response.error = Some("Hizmet ve arayüz sürümleri uyumsuz.".into()); }
+            if incompatible { response.error = Some("The versions of the service and the interface do not match.".into()); }
             let bytes = serde_json::to_vec(&response).map_err(|_| ())?;
             write_frame(&mut pipe, &bytes).await.map_err(|_| ())?;
             // Windows discards unread data on DisconnectNamedPipe. Wait for bounded receipt ACK.
@@ -313,6 +349,16 @@ mod tests {
             taira_protocol::parse_stored_settings(json).unwrap(),
             (Settings::default(), false)
         );
+    }
+
+    #[test]
+    fn a_damaged_tuning_value_counts_as_none() {
+        let profile = tuner::CANDIDATES[5];
+        let json = serde_json::to_string(&profile).unwrap();
+        assert_eq!(parse_tuning(&json), Some(profile));
+        for damaged in ["", "{}", &json[1..], &json.replace("32", "99")] {
+            assert_eq!(parse_tuning(damaged), None, "{damaged}");
+        }
     }
 
     #[test]

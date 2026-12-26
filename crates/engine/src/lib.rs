@@ -4,6 +4,7 @@ use taira_protocol::Phase;
 #[cfg(windows)]
 pub mod divert;
 pub mod packet;
+pub mod probe;
 pub mod stream;
 #[cfg(windows)]
 pub mod windivert;

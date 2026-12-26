@@ -15,8 +15,11 @@ tauri-plugin-single-instance = "2"
 taira-protocol = { path = "../crates/protocol" }
 serde.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_UI_WindowsAndMessaging"] }
 
 [lib]
 name = "tairadpi_lib"

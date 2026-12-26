@@ -1,5 +1,5 @@
 //! WinDivert 2.2 x64 ABI boundary. DLL and driver bytes are pinned before loading.
-use crate::EngineStatus;
+use crate::{probe::ProbeRules, EngineStatus};
 use libloading::os::windows::Library;
 use sha2::{Digest, Sha256};
 use std::{
@@ -91,20 +91,22 @@ fn lock_verified_files(directory: &Path) -> Result<[File; 2], String> {
             .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(directory.join(name))
-            .map_err(|_| format!("{name} bulunamadı. Hizmeti yeniden kurun."))?;
-        let meta = file.metadata().map_err(|_| format!("{name} okunamadı."))?;
+            .map_err(|_| format!("{name} was not found. Reinstall the service."))?;
+        let meta = file
+            .metadata()
+            .map_err(|_| format!("{name} could not be read."))?;
         if !meta.is_file()
             || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
             || meta.len() > 10 * 1024 * 1024
         {
-            return Err(format!("{name} güvenli bir normal dosya değil."));
+            return Err(format!("{name} is not a safe regular file."));
         }
         let mut hash = Sha256::new();
         let mut bytes = [0; 16 * 1024];
         loop {
             let len = file
                 .read(&mut bytes)
-                .map_err(|_| format!("{name} okunamadı."))?;
+                .map_err(|_| format!("{name} could not be read."))?;
             if len == 0 {
                 break;
             }
@@ -113,7 +115,7 @@ fn lock_verified_files(directory: &Path) -> Result<[File; 2], String> {
         let hash = format!("{:x}", hash.finalize());
         if hash != expected {
             return Err(format!(
-                "{name} bütünlük kontrolü başarısız. Motor başlatılmadı."
+                "{name} failed its integrity check. The engine was not started."
             ));
         }
         Ok(file)
@@ -131,12 +133,12 @@ impl Api {
         // are searched for dependencies. Installation ACLs disallow user modification.
         unsafe {
             let library = Library::load_with_flags(directory.join("WinDivert.dll"), 0x100 | 0x800)
-                .map_err(|_| "Doğrulanmış WinDivert kütüphanesi yüklenemedi.")?;
+                .map_err(|_| "The verified WinDivert library could not be loaded.")?;
             macro_rules! symbol {
                 ($name:literal, $ty:ty) => {
                     *library
                         .get::<$ty>(concat!($name, "\0").as_bytes())
-                        .map_err(|_| "WinDivert API sürümü uyumsuz.")?
+                        .map_err(|_| "The WinDivert API version is not compatible.")?
                 };
             }
             Ok(Self {
@@ -166,7 +168,7 @@ impl Device {
         let handle = unsafe { (api.open)(filter.as_ptr(), 0, 0, 0) };
         if handle as isize == -1 {
             return Err(format!(
-                "WinDivert başlatılamadı (Windows {}). Sürücü ve hizmet yetkilerini kontrol edin.",
+                "WinDivert could not start (Windows {}). Check the driver and the rights of the service.",
                 std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
             ));
         }
@@ -179,7 +181,7 @@ impl Device {
         for (param, value) in [(0, 2048), (1, 512), (2, 4 * 1024 * 1024)] {
             // SAFETY: the handle was just opened by this API and is not shared yet.
             if unsafe { (device.api.set_param)(handle, param, value) } == 0 {
-                return Err("WinDivert kuyruk sınırları ayarlanamadı.".into());
+                return Err("The WinDivert queue limits could not be set.".into());
             }
         }
         Ok(device)
@@ -270,6 +272,7 @@ pub struct Engine {
     directory: PathBuf,
     running: Option<Running>,
     stats: Arc<Stats>,
+    probes: Arc<ProbeRules>,
     driver_ready: bool,
 }
 
@@ -280,8 +283,13 @@ impl Engine {
             directory,
             running: None,
             stats: Arc::new(Stats::default()),
+            probes: Arc::default(),
             driver_ready,
         }
+    }
+    /// Rules for the service's own test connections; they outlive an engine restart.
+    pub fn probes(&self) -> Arc<ProbeRules> {
+        self.probes.clone()
     }
     pub fn start(&mut self, profile: &Profile) -> Result<(), String> {
         profile.validate()?;
@@ -308,12 +316,13 @@ impl Engine {
         let worker_stop = stop.clone();
         let worker_device = device.clone();
         let profile = *profile;
+        let probes = self.probes.clone();
         let thread = thread::Builder::new()
             .name("taira-packets".into())
             .spawn(move || {
                 // Catch unwinding so a fault cannot leave a live interception handle in the controller.
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    run(&worker_device, &worker_stop, &stats, profile)
+                    run(&worker_device, &worker_stop, &stats, profile, probes)
                 }));
                 if result.is_err() {
                     stats.fault.store(1, Ordering::Release);
@@ -321,7 +330,7 @@ impl Engine {
                 }
                 worker_device.close();
             })
-            .map_err(|_| "Paket işleme iş parçacığı başlatılamadı.")?;
+            .map_err(|_| "The packet thread could not start.")?;
         self.running = Some(Running {
             device,
             stop,
@@ -366,7 +375,7 @@ impl Engine {
             driver_ready: self.driver_ready,
             message: if fault != 0 {
                 Some(
-                    "Paket işleme hatası. Yakalama kapatıldı; motoru yeniden başlatabilirsiniz."
+                    "Packet processing failed. Capture was turned off; you can restart the engine."
                         .into(),
                 )
             } else {
@@ -546,8 +555,16 @@ fn update_stats(stats: &Stats, processor: &crate::stream::Processor<Address>) {
         .buffered_bytes
         .store(processor.buffered_bytes() as u64, Ordering::Relaxed);
 }
-fn run(device: &Device, stop: &AtomicBool, stats: &Stats, profile: Profile) {
-    let mut processor = crate::stream::Processor::new(profile).expect("validated profile");
+fn run(
+    device: &Device,
+    stop: &AtomicBool,
+    stats: &Stats,
+    profile: Profile,
+    probes: Arc<ProbeRules>,
+) {
+    let mut processor = crate::stream::Processor::new(profile)
+        .expect("validated profile")
+        .with_probes(probes);
     let mut receive = match ReceiveOperation::new(device) {
         Ok(receive) => receive,
         Err(error) => {
@@ -668,7 +685,7 @@ mod tests {
         let directory = TestDirectory::new();
         std::fs::write(directory.0.join("WinDivert.dll"), b"modified library").unwrap();
         let error = verify_files(&directory.0).unwrap_err();
-        assert!(error.contains("bütünlük kontrolü başarısız"));
+        assert!(error.contains("failed its integrity check"));
     }
 
     #[test]

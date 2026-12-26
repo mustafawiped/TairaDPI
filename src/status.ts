@@ -1,6 +1,6 @@
 import type { DnsProvider } from './bridge';
 
-export function providerName(provider: DnsProvider): string {
+export function providerName(provider: Exclude<DnsProvider, 'off'>): string {
   switch (provider) {
     case 'cloudflare':
       return 'Cloudflare';
@@ -8,7 +8,5 @@ export function providerName(provider: DnsProvider): string {
       return 'Quad9';
     case 'google':
       return 'Google';
-    case 'off':
-      return 'Kapalı';
   }
 }

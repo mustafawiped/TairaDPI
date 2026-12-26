@@ -1,7 +1,13 @@
 //! Bounded first-record TCP reassembly. Original packets/metadata are retained,
 //! never oversized replacement packets. This is not a general TCP endpoint.
-use crate::packet::{self, FlowKey, MAX_TLS_RECORD};
-use std::collections::{HashMap, VecDeque};
+use crate::{
+    packet::{self, FlowKey, MAX_TLS_RECORD},
+    probe::{ProbeRules, Rule},
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
 use taira_protocol::{FakeMode, Profile, SplitOrder};
 use zeroize::{Zeroize, Zeroizing};
 #[cfg(test)]
@@ -31,6 +37,7 @@ struct Held<M> {
     offset: usize,
 }
 struct Flow<M> {
+    profile: Profile,
     sequence: u32,
     deadline: u64,
     bytes: usize,
@@ -38,7 +45,11 @@ struct Flow<M> {
 }
 
 pub struct Processor<M: Copy> {
+    /// The engine's profile, for every connection without a probe rule.
+    base: Profile,
+    /// The profile of the packet or held flow being handled right now.
     profile: Profile,
+    probes: Arc<ProbeRules>,
     flows: HashMap<FlowKey, Flow<M>>,
     buffered: usize,
     next_deadline: Option<u64>,
@@ -63,7 +74,9 @@ impl<M: Copy> Processor<M> {
             0
         };
         Ok(Self {
+            base: profile,
             profile,
+            probes: Arc::default(),
             flows: HashMap::with_capacity(capacity),
             buffered: 0,
             next_deadline: None,
@@ -77,6 +90,11 @@ impl<M: Copy> Processor<M> {
             fake_count: 0,
             counters: Counters::default(),
         })
+    }
+    /// Looks up the service's test connections in `probes`.
+    pub fn with_probes(mut self, probes: Arc<ProbeRules>) -> Self {
+        self.probes = probes;
+        self
     }
     pub fn counters(&self) -> Counters {
         self.counters
@@ -122,6 +140,7 @@ impl<M: Copy> Processor<M> {
         now: Option<u64>,
         send: &mut impl FnMut(&mut [u8], M, bool) -> bool,
     ) -> bool {
+        self.profile = flow.profile;
         let (head, rest) = flow
             .packets
             .split_first_mut()
@@ -186,7 +205,13 @@ impl<M: Copy> Processor<M> {
             return send(packet, metadata, false);
         };
         let (key, sequence, flags) = (view.key, view.sequence, view.flags);
+        self.profile = match self.probes.get(key.is_ipv6(), key.source_port()) {
+            None => self.base,
+            Some(Rule::Use(profile)) => profile,
+            Some(Rule::Untouched) => return send(packet, metadata, false),
+        };
         if let Some(mut flow) = self.take(&key) {
+            self.profile = flow.profile;
             if flags & (0x02 | 0x04 | 0x20) != 0 || flags & 0x10 == 0 {
                 let result = self.release(key, flow, Some(now), send);
                 return send(packet, metadata, false) && result;
@@ -238,6 +263,7 @@ impl<M: Copy> Processor<M> {
             return self.emit_first_segment(packet, metadata, key, sequence, Some(now), send);
         }
         let mut flow = Flow {
+            profile: self.profile,
             sequence,
             deadline: now.saturating_add(HOLD_TIMEOUT_MS),
             bytes: packet.len(),

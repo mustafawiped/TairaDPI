@@ -1,3 +1,4 @@
+use crate::language::Texts;
 use std::{mem::size_of, ptr};
 use windows_sys::Win32::{
     Foundation::CloseHandle,
@@ -6,11 +7,12 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK},
 };
 
-pub fn require_standard_user() -> Result<(), &'static str> {
+/// The error picks its message, so the caller chooses the language.
+pub fn require_standard_user() -> Result<(), fn(&Texts) -> &'static str> {
     // SAFETY: the process pseudo-handle is valid; token is a writable output.
     let mut token = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err("TairaDPI işlem yetkilerini doğrulayamadı. Arayüz başlatılmadı.");
+        return Err(|texts| texts.privilege_unknown);
     }
     let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
     let mut length = 0;
@@ -27,10 +29,10 @@ pub fn require_standard_user() -> Result<(), &'static str> {
     // SAFETY: OpenProcessToken succeeded and this is its single close.
     unsafe { CloseHandle(token) };
     if result == 0 || length != size_of::<TOKEN_ELEVATION>() as u32 {
-        return Err("TairaDPI işlem yetkilerini doğrulayamadı. Arayüz başlatılmadı.");
+        return Err(|texts| texts.privilege_unknown);
     }
     if elevation.TokenIsElevated != 0 {
-        return Err("TairaDPI arayüzünü normal kullanıcı olarak açın. 'Yönetici olarak çalıştır' seçeneğini kullanmayın. Yalnızca ayrı motor hizmetinin kurulumu yönetici izni gerektirir.");
+        return Err(|texts| texts.elevated);
     }
     Ok(())
 }

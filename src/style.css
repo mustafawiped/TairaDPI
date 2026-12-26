@@ -6,27 +6,28 @@
   font-display: swap;
 }
 
+/* Colors, sizes and motion come from the theme in src/themes. These are the two curves the
+   theme has no name for: a long, soft landing, and the same with a slight overshoot. */
 :root {
-  --bg: #000000;
-  --text: #ffffff;
-  --text-muted: #9a9a9a;
-  --line: #1e1e1e;
-  --line-strong: #333333;
-  --purple: #8052ff;
-  --purple-light: #a789ff;
-  --purple-dark: #5431b3;
-  --amber: #ffb829;
-  --warn-bg: rgba(255, 184, 41, 0.12);
-  --warn-text: #ffd27a;
-  --hint-bg: rgba(255, 255, 255, 0.06);
-  --hover: rgba(255, 255, 255, 0.08);
+  --land: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring: linear(
+    0,
+    0.009,
+    0.035 2.1%,
+    0.141 4.4%,
+    0.723 12.9%,
+    0.938 16.7%,
+    1.017 20.5%,
+    1.056 24.7%,
+    1.061 29.9%,
+    1.013 44.6%,
+    0.998 59.5%,
+    1
+  );
+  background: #000;
   color-scheme: dark;
-  accent-color: var(--purple);
-  color: var(--text);
-  font-family: Inter, 'Segoe UI', sans-serif;
-  font-size: 14px;
-  line-height: 1.4;
-  font-synthesis: none;
+  scrollbar-color: #3a3547 transparent;
+  scrollbar-width: thin;
 }
 
 *,
@@ -39,11 +40,16 @@ html,
 body,
 #root {
   height: 100%;
-  background: var(--bg);
 }
 
 body {
   margin: 0;
+  background: #000;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-base);
+  font-synthesis: none;
+  line-height: 1.4;
 }
 
 h2,
@@ -55,86 +61,39 @@ dd {
   margin: 0;
 }
 
-button,
-input,
-select {
-  color: inherit;
-  font: inherit;
+::selection {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
 }
 
-button,
-select {
-  cursor: pointer;
+/* The light. It fills the window under everything else and takes no clicks. */
+
+.scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 900ms var(--land);
 }
 
-/* Disabled controls keep readable text in the secondary color; their tracks turn neutral. */
-button:disabled,
-select:disabled {
-  color: var(--text-muted);
-  cursor: not-allowed;
+.window:not([data-scene='live']) .scene {
+  opacity: 0;
 }
 
-/* Chromium fades disabled selects to 0.7, which would take the gray text under 4.5:1. */
-select:disabled {
-  opacity: 1;
+/* A covered screen fades out and falls back a little; the prism goes on to the next one. */
+.layer {
+  position: relative;
+  transition:
+    opacity 260ms ease,
+    transform 520ms var(--land),
+    filter 260ms ease;
 }
 
-:focus-visible {
-  outline: 2px solid var(--purple-light);
-  outline-offset: 2px;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  border: 0;
-  white-space: nowrap;
-}
-
-.icon-button {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-}
-
-.icon-button:hover {
-  background: var(--hover);
-}
-
-.text-button {
-  flex: none;
-  padding: 4px 2px;
-  border: 0;
-  background: transparent;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  white-space: nowrap;
-}
-
-.button {
-  margin-top: 12px;
-  padding: 7px 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.button:hover:not(:disabled) {
-  background: var(--hover);
+.layer[inert] {
+  opacity: 0;
+  filter: blur(6px);
+  transform: scale(0.96);
 }
 
 /* Main screen. It fits 360 x 600 at 100% text size; with larger text the page scrolls. */
@@ -142,40 +101,49 @@ select:disabled {
 .main {
   display: flex;
   flex-direction: column;
+  align-items: center;
   min-height: 100vh;
-  padding: 4px 20px 18px;
+  padding: 8px 20px 20px;
 }
 
 .main-top {
   display: flex;
+  align-self: stretch;
   justify-content: flex-end;
-  margin-right: -8px;
+  margin-right: -10px;
 }
 
-.hero {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 8px 0 20px;
-  text-align: center;
+.main-top svg {
+  transition: transform 700ms var(--spring);
+}
+
+.main-top button:hover svg {
+  transform: rotate(60deg);
 }
 
 .power-mark {
   display: block;
-  width: 148px;
-  height: 148px;
+  flex: none;
+  width: 212px;
+  height: 212px;
+  margin-top: 22px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 20px;
   background: transparent;
+  cursor: pointer;
 }
 
 .power-mark[aria-disabled='true'] {
   cursor: default;
 }
 
+.power-mark:focus-visible {
+  outline: 2px solid var(--focus-outline-color);
+  outline-offset: -2px;
+}
+
+/* The drawn logo, for a computer where the light cannot run. */
 .power-mark svg {
   display: block;
   width: 100%;
@@ -183,13 +151,17 @@ select:disabled {
   overflow: visible;
 }
 
+.window[data-scene='live'] .power-mark svg,
+.window[data-scene='starting'] .power-mark svg {
+  visibility: hidden;
+}
+
 .power-mark path {
   transition:
     fill 300ms ease,
-    transform 300ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    transform 500ms var(--spring);
 }
 
-/* Off. Problem uses the same faces with an amber T. */
 .power-mark .face-main {
   fill: #1f1f1f;
 }
@@ -223,96 +195,179 @@ select:disabled {
 }
 
 .power-mark[data-state='on'] .face-main {
-  fill: var(--purple);
+  fill: #8052ff;
 }
 
 /* The side faces part in SVG units, like the engine splitting the first packet. */
 .power-mark[data-state='on'] .face-left {
-  fill: var(--purple-light);
+  fill: #a789ff;
   transform: translate(-1.4px, 0.9px);
 }
 
 .power-mark[data-state='on'] .face-right {
-  fill: var(--purple-dark);
+  fill: #5431b3;
   transform: translate(1.4px, 0.9px);
 }
 
 .power-mark[data-state='on'] .face-t {
-  fill: var(--text);
+  fill: #fff;
 }
 
 .power-mark[data-state='problem'] .face-t {
-  fill: var(--amber);
+  fill: var(--color-warning);
 }
 
-/* 54 px at 360 px wide; narrower windows (larger text) scale the word down. */
+.headline {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0;
+  text-align: center;
+}
+
+/* 60 px at 360 px wide; narrower windows (larger text) scale the word down. The state sets the
+   weight: thin while the way is closed, solid once the light goes through. */
 .state-word {
-  margin-top: 18px;
-  font-size: clamp(36px, 15vw, 54px);
-  font-weight: 200;
-  letter-spacing: -0.035em;
-  line-height: 1;
+  --weight: 250;
+  font-size: clamp(34px, 16.6vw, 60px);
+  font-weight: var(--weight);
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  animation: word-in 900ms var(--land) both;
+}
+
+.state-word[data-state='on'] {
+  --weight: 640;
+}
+
+.state-word[data-state='busy'] {
+  --weight: 380;
+  font-size: clamp(30px, 14vw, 50px);
+}
+
+@keyframes word-in {
+  from {
+    clip-path: inset(0 0 100% 0);
+    font-weight: 100;
+    letter-spacing: 0.06em;
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(45%);
+  }
+
+  45% {
+    opacity: 1;
+    filter: blur(0);
+  }
+
+  to {
+    clip-path: inset(-20% -10% -20% -10%);
+  }
 }
 
 .state-detail {
-  margin-top: 8px;
-  color: var(--text-muted);
+  margin-top: 6px;
+  color: var(--color-text-secondary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
-.status-list > div {
+.progress {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 0;
-  border-top: 1px solid var(--line);
+  gap: 5px;
+  height: 3px;
+  margin-top: 14px;
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+
+.progress[data-active='true'] {
+  opacity: 1;
+}
+
+.progress i {
+  width: 12px;
+  border-radius: 2px;
+  background: var(--color-track);
+  transition:
+    width 600ms var(--spring),
+    background-color 300ms ease;
+}
+
+.progress [data-step='done'] {
+  background: #5431b3;
+}
+
+.progress [data-step='now'] {
+  width: 34px;
+  background: #fff;
+}
+
+.status-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 12px 10px;
+  align-self: stretch;
+  padding-top: 14px;
 }
 
 .status-list dt {
-  color: var(--text-muted);
+  color: var(--color-text-secondary);
+  font-size: 12px;
 }
 
 .status-list dd {
-  text-align: right;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 560;
+  animation: value-in 500ms var(--land);
 }
 
 .status-list [data-tone='good'] dd {
-  color: var(--purple-light);
+  color: var(--color-text-accent);
 }
 
 .status-list [data-tone='warn'] dd {
-  color: var(--warn-text);
+  color: var(--color-text-warning);
 }
 
-/* Room for one notice line with its action (12 px gap, 2 x 10 px padding, a 4 px-padded
-   12.5 px line), so a one-line notice appearing or going away moves nothing. Empty, it is plain
-   black; a longer notice grows it. */
+@keyframes value-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Room for one notice line with its action, so a one-line notice appearing or going away moves
+   nothing. A longer notice grows it. */
 .notice-slot {
-  min-height: calc(12px + 2 * 10px + 2 * 4px + 1.4 * 12.5px);
+  align-self: stretch;
+  min-height: 44px;
 }
 
 .notice {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 12px;
   font-size: 12.5px;
+  animation: notice-in 600ms var(--land);
 }
 
 .notice[data-tone='warn'] {
-  background: var(--warn-bg);
-  color: var(--warn-text);
+  background: var(--color-warning-muted);
+  color: var(--color-text-warning);
 }
 
 .notice[data-tone='hint'] {
-  background: var(--hint-bg);
-  color: var(--text-muted);
+  background: var(--color-background-muted);
+  color: var(--color-text-secondary);
 }
 
 .notice-text {
@@ -320,26 +375,74 @@ select:disabled {
   overflow-wrap: anywhere;
 }
 
-/* Sheets: fixed over the window, scrolling inside. They slide in; closing is instant. */
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
 
-.sheet {
-  --sheet-head-height: 40px;
+/* The message after a measurement. It rises under the prism, which stays lit above it, and
+   scrolls when larger text makes it taller than the window. */
+
+.notice-layer {
   position: fixed;
   z-index: 1;
   inset: 0;
-  padding: 0 20px 24px;
+  display: grid;
+  align-items: end;
+  padding: 14px;
   overflow-y: auto;
-  overscroll-behavior: contain;
-  /* A control focused from the keyboard scrolls into view below the sticky header. */
-  scroll-padding-top: var(--sheet-head-height);
-  background: var(--bg);
-  animation: sheet-in 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  animation: dialog-in 800ms var(--spring) both;
 }
 
-@keyframes sheet-in {
+.dialog {
+  padding: 22px 20px 20px;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: 20px;
+  background: var(--color-background-card);
+  overflow-wrap: anywhere;
+}
+
+.dialog h2 {
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+
+.dialog p {
+  margin-top: 8px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.dialog button {
+  width: 100%;
+  margin-top: 18px;
+}
+
+@keyframes dialog-in {
   from {
-    transform: translateX(100%);
+    opacity: 0;
+    transform: translateY(70px) scale(0.94);
   }
+}
+
+/* Sheets. The header is clear: the prism waits there, and its beam is the header's lower line.
+   What scrolls under it fades out before it gets there. */
+
+.sheet {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  outline: 0;
+}
+
+.window[data-scene='off'] .sheet {
+  background: #000;
 }
 
 /* With larger text the main screen can be taller than the window. While a sheet is open, the
@@ -348,371 +451,187 @@ html:has(.sheet) {
   overflow: hidden;
 }
 
-/* The back button and title stay at the top while the sheet scrolls. The header spans the
-   sheet's full width and is opaque, so content passes under it unseen. The sheet has no top
-   padding: the header carries those 4 px, so it sticks at the very top edge. */
 .sheet-head {
-  position: sticky;
-  z-index: 1;
-  top: 0;
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
-  height: var(--sheet-head-height);
-  margin: 0 -20px;
-  padding: 4px 20px 0 12px;
-  background: var(--bg);
+  gap: 10px;
+  height: 58px;
+  padding: 0 72px 0 10px;
+  animation: value-in 500ms var(--land);
 }
 
 .sheet-title {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
 }
 
-.sheet-body {
-  overflow-wrap: anywhere;
-}
-
-.sheet-body > p {
-  margin-top: 12px;
-}
-
-/* A failed save sticks right under the header wherever the sheet is scrolled. Empty, it takes no
-   space; with a notice, its black band and the notice's opaque fill hide the content under it. */
-.sheet-status {
-  position: sticky;
-  z-index: 1;
-  top: var(--sheet-head-height);
-  display: flow-root;
-  background: var(--bg);
-}
-
-/* The warning fill, rgba(255, 184, 41, 0.12), composited over black. */
-.sheet-status .notice[data-tone='warn'] {
-  background: #1f1605;
-}
-
-.note {
-  margin-top: 8px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.group {
-  margin-top: 18px;
-}
-
-.group h3 {
-  margin-bottom: 2px;
-  color: var(--text-muted);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.switch-row,
-.field {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-/* A narrow window puts the list under its label instead of pushing it out. */
-.field {
-  flex-wrap: wrap;
-}
-
-.field > span {
-  flex: 1 1 160px;
-}
-
-.switch-row:has(.switch:disabled),
-.field:has(select:disabled),
-fieldset:disabled .option {
-  color: var(--text-muted);
-}
-
-.switch-row strong,
-.field strong,
-.option strong {
-  display: block;
-  font-weight: 500;
-}
-
-.switch-row small,
-.field small,
-.option small {
-  display: block;
-  margin-top: 2px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.switch {
-  position: relative;
-  flex: none;
-  width: 40px;
-  height: 20px;
-  margin: 0;
-  border: 1px solid var(--text-muted);
-  border-radius: 10px;
-  background: transparent;
-  cursor: pointer;
-  appearance: none;
-}
-
-.switch::after {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  content: '';
-}
-
-.switch:checked {
-  border-color: var(--purple);
-  background: var(--purple);
-}
-
-.switch:checked::after {
-  left: 23px;
-  background: var(--text);
-}
-
-.switch:disabled {
-  border-color: var(--line-strong);
-  cursor: not-allowed;
-}
-
-.switch:checked:disabled {
-  border-color: var(--line-strong);
-  background: var(--line-strong);
-}
-
-.switch:checked:disabled::after {
-  background: var(--text-muted);
-}
-
-.segmented {
-  display: flex;
-  gap: 2px;
-  margin-top: 8px;
-  padding: 2px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-}
-
-.segmented button {
-  flex: 1;
-  padding: 5px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 13px;
-}
-
-.segmented button:hover:not(:disabled, [aria-pressed='true']) {
-  background: var(--hover);
-}
-
-.segmented button[aria-pressed='true'] {
-  background: var(--purple);
-  color: var(--text);
-}
-
-/* White on #333 is 12.6:1; the secondary gray would fall just under 4.5:1 there. */
-.segmented button[aria-pressed='true']:disabled {
-  background: var(--line-strong);
-  color: var(--text);
-}
-
-select {
-  max-width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--bg);
-  font-size: 13px;
-}
-
-fieldset {
-  min-width: 0;
-  margin: 8px 0 0;
-  padding: 0;
-  border: 0;
-}
-
-.option {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 7px 0;
-}
-
-.option input {
-  flex: none;
-  margin: 3px 0 0;
-}
-
-.details {
-  border-bottom: 1px solid var(--line);
-}
-
-.group + .details {
-  margin-top: 18px;
-}
-
-.details[open] {
-  padding-bottom: 16px;
-}
-
-.details summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 0;
-  font-weight: 600;
-  list-style: none;
-  cursor: pointer;
-}
-
-.details summary::-webkit-details-marker {
+.sheet-status:empty {
   display: none;
 }
 
-/* A small chevron drawn with two borders: it points right, and down while open. */
-.details summary::after {
-  width: 7px;
-  height: 7px;
-  margin-right: 4px;
-  border-right: 1.5px solid var(--text-muted);
-  border-bottom: 1.5px solid var(--text-muted);
-  content: '';
-  transform: rotate(-45deg);
+.sheet-status {
+  flex: none;
+  padding: 18px 20px 0;
 }
 
-.details[open] summary::after {
-  transform: rotate(45deg);
+.sheet-body {
+  flex: 1;
+  padding: 22px 20px 28px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scroll-padding: 28px 0;
+  mask-image: linear-gradient(transparent, #000 22px);
 }
 
-.details h4 {
-  margin-top: 16px;
+/* The parts of a sheet arrive one after another. */
+.sheet-body > * {
+  animation: part-in 700ms var(--land) both;
+}
+
+.sheet-body > :nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.sheet-body > :nth-child(3) {
+  animation-delay: 100ms;
+}
+
+.sheet-body > :nth-child(n + 4) {
+  animation-delay: 150ms;
+}
+
+@keyframes part-in {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+}
+
+.note {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+  padding-bottom: 26px;
+}
+
+.sheet-body > .note {
+  padding-bottom: 14px;
+}
+
+.group h3 {
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.sheet-body h4 {
+  margin-top: 8px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 560;
 }
 
-.details summary + h4 {
-  margin-top: 2px;
-}
-
-.details > p {
-  margin-top: 6px;
-}
-
-.details summary + p {
-  margin-top: 0;
+/* Inside a folded part everything stands in one column. */
+.fold {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 22px;
 }
 
 .counters,
 .events {
-  margin-top: 6px;
-  font-size: 12.5px;
-}
-
-.counters > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0;
-  border-top: 1px solid var(--line);
-}
-
-.counters dt {
-  color: var(--text-muted);
-}
-
-.counters dd {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.events {
-  margin-bottom: 0;
+  margin: 0;
   padding: 0;
+  font-size: 12.5px;
   list-style: none;
 }
 
+.counters > div,
 .events li {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   padding: 6px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--color-border);
 }
 
+.counters > div {
+  justify-content: space-between;
+}
+
+.counters dt,
 .events time {
   flex: none;
-  color: var(--text-muted);
+  color: var(--color-text-secondary);
+}
+
+.counters dd,
+.events time {
   font-variant-numeric: tabular-nums;
 }
 
+.counters dd {
+  text-align: right;
+}
+
 .events [data-kind='error'] span {
-  color: var(--warn-text);
+  color: var(--color-text-warning);
 }
 
 .privacy {
-  margin: 10px 0 0;
+  display: grid;
+  gap: 4px;
+  margin: 0;
   padding-left: 18px;
-  color: var(--text-muted);
+  color: var(--color-text-secondary);
   font-size: 12.5px;
-}
-
-.privacy li + li {
-  margin-top: 4px;
+  list-style: disc;
 }
 
 .steps {
-  margin: 16px 0 0;
+  display: grid;
+  gap: 18px;
+  margin: 20px 0;
   padding-left: 20px;
-}
-
-.steps li + li {
-  margin-top: 14px;
+  list-style: decimal;
 }
 
 .steps li::marker {
-  color: var(--text-muted);
+  color: var(--color-text-accent);
+  font-weight: 620;
 }
 
 .steps strong {
-  display: block;
-  font-weight: 600;
+  font-weight: 620;
 }
 
 .steps p {
   margin-top: 4px;
-  color: var(--text-muted);
+  color: var(--color-text-secondary);
   font-size: 13px;
 }
 
 .steps code {
   display: block;
   margin-top: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-background-muted);
   font-family: Consolas, 'Cascadia Mono', monospace;
   font-size: 12.5px;
 }
 
 .steps + .note {
-  margin-top: 16px;
+  margin-bottom: 18px;
 }
 
 @media (prefers-reduced-motion: reduce) {

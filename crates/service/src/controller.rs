@@ -1,5 +1,6 @@
 //! One bounded, serial owner of the engine. Blocking driver/registry operations
 //! never run on the Tokio thread that handles IPC deadlines and SCM shutdown.
+use super::tuner::{Event, Outcome, Tuner, CANDIDATES};
 use std::{
     path::PathBuf,
     sync::{
@@ -7,21 +8,29 @@ use std::{
         mpsc, Arc,
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 use taira_engine::{windivert::Engine, EngineStatus};
 use taira_protocol::{
     Command, DnsProvider, DnsState, DnsStatus, Method, Phase, Profile, Response, Settings,
-    Snapshot, VERSION,
+    Snapshot, Tuning, TuningResult, TuningState, VERSION,
 };
 use tokio::sync::oneshot;
 
 const QUEUE_CAPACITY: usize = 4;
+/// How often a running measurement is attended to.
+const TUNING_TICK: Duration = Duration::from_millis(100);
 struct Job {
     command: Command,
     reply: oneshot::Sender<Response>,
 }
 trait Backend: Send + 'static {
     fn execute(&mut self, command: Command) -> Response;
+    /// Moves background work along. While it returns a wait, it is called again after that
+    /// long even without a command.
+    fn attend(&mut self) -> Option<Duration> {
+        None
+    }
 }
 
 pub(super) struct Controller {
@@ -61,7 +70,16 @@ impl Controller {
                     return;
                 }
                 while !worker_stop.load(Ordering::Acquire) {
-                    match receiver.recv() {
+                    // Without background work this waits for a command: no idle polling.
+                    let received = match backend.attend() {
+                        Some(wait) => match receiver.recv_timeout(wait) {
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => Err(mpsc::RecvError),
+                            Ok(job) => Ok(job),
+                        },
+                        None => receiver.recv(),
+                    };
+                    match received {
                         Ok(job)
                             if !worker_stop.load(Ordering::Acquire) && !job.reply.is_closed() =>
                         {
@@ -74,7 +92,7 @@ impl Controller {
                 }
                 // Dropping the sole engine owner shuts down capture and drains the packet worker.
             })
-            .map_err(|_| "Kontrol iş parçacığı başlatılamadı.")?;
+            .map_err(|_| "The control thread could not start.")?;
         Ok((
             Self {
                 sender: Some(sender),
@@ -87,22 +105,22 @@ impl Controller {
 
     pub(super) async fn request(&self, command: Command) -> Result<Response, String> {
         if self.stopping.load(Ordering::Acquire) {
-            return Err("Hizmet durduruluyor.".into());
+            return Err("The service is stopping.".into());
         }
         let (reply, received) = oneshot::channel();
         self.sender
             .as_ref()
-            .ok_or("Hizmet durduruluyor.")?
+            .ok_or("The service is stopping.")?
             .try_send(Job { command, reply })
             .map_err(|error| match error {
                 mpsc::TrySendError::Full(_) => {
-                    "Kontrol kuyruğu dolu. Durumu yenileyip tekrar deneyin."
+                    "The control queue is full. Refresh the status and try again."
                 }
-                mpsc::TrySendError::Disconnected(_) => "Kontrol iş parçacığı kapandı.",
+                mpsc::TrySendError::Disconnected(_) => "The control thread has ended.",
             })?;
         received
             .await
-            .map_err(|_| "Kontrol işlemi tamamlanamadı.".into())
+            .map_err(|_| "The control operation did not complete.".into())
     }
 
     pub(super) async fn shutdown(mut self) -> Result<(), String> {
@@ -112,8 +130,8 @@ impl Controller {
         if let Some(worker) = self.worker.take() {
             tokio::task::spawn_blocking(move || worker.join())
                 .await
-                .map_err(|_| "Hizmet kapatma görevi tamamlanamadı.")?
-                .map_err(|_| "Kontrol iş parçacığı beklenmedik biçimde kapandı.")?;
+                .map_err(|_| "The shutdown task of the service did not complete.")?
+                .map_err(|_| "The control thread ended unexpectedly.")?;
         }
         Ok(())
     }
@@ -134,12 +152,22 @@ pub(crate) trait Platform: Send + 'static {
     fn stop_dns(&mut self);
     fn dns_status(&self) -> DnsStatus;
     fn save(&mut self, settings: &Settings) -> Result<(), String>;
+    /// Starts measuring the network; addresses are looked up at `provider` first. `kept` is
+    /// the profile to stay with where nothing is blocked, if it breaks nothing there.
+    fn start_tuner(
+        &mut self,
+        provider: DnsProvider,
+        kept: Option<Profile>,
+    ) -> Result<Tuner, String>;
+    fn load_tuning(&mut self) -> Option<Profile>;
+    fn save_tuning(&mut self, profile: &Profile) -> Result<(), String>;
 }
 
-/// The packet profile a setting selects. Automatic selection plugs in here later.
-pub(crate) fn active_profile(settings: &Settings) -> Profile {
+/// The packet profile a setting selects. Auto uses the measured profile, or the default one
+/// until a measurement has selected any.
+pub(crate) fn active_profile(settings: &Settings, tuned: Option<Profile>) -> Profile {
     match settings.method {
-        Method::Auto => Profile::default(),
+        Method::Auto => tuned.unwrap_or_default(),
         Method::Manual => settings.manual,
     }
 }
@@ -195,9 +223,28 @@ impl Platform for Windows {
     fn save(&mut self, settings: &Settings) -> Result<(), String> {
         super::save_settings(settings)
     }
+    fn start_tuner(
+        &mut self,
+        provider: DnsProvider,
+        kept: Option<Profile>,
+    ) -> Result<Tuner, String> {
+        Tuner::spawn(self.engine.probes(), provider, kept)
+    }
+    fn load_tuning(&mut self) -> Option<Profile> {
+        super::read_tuning()
+    }
+    fn save_tuning(&mut self, profile: &Profile) -> Result<(), String> {
+        super::save_tuning(profile)
+    }
 }
 
 struct State<P: Platform> {
+    /// The running measurement. Declared first so it ends before the engine does.
+    tuner: Option<Tuner>,
+    tuning_step: u8,
+    tuning_result: Option<TuningResult>,
+    /// The profile the last successful measurement selected.
+    tuned: Option<Profile>,
     platform: P,
     settings: Settings,
     active: Option<Profile>,
@@ -205,9 +252,14 @@ struct State<P: Platform> {
     dns_error: Option<String>,
 }
 impl<P: Platform> State<P> {
-    fn launch(platform: P, settings: Settings) -> Self {
+    /// An engine that starts with Windows does not measure: the network may not be up yet.
+    fn launch(mut platform: P, settings: Settings) -> Self {
         let auto_connect = settings.auto_connect;
         let mut state = Self {
+            tuner: None,
+            tuning_step: 0,
+            tuning_result: None,
+            tuned: platform.load_tuning(),
             platform,
             settings,
             active: None,
@@ -224,7 +276,9 @@ impl<P: Platform> State<P> {
         if self.platform.engine_status().phase == Phase::Running {
             return Ok(());
         }
-        let profile = active_profile(&self.settings);
+        // A measurement on an engine that has failed measures nothing.
+        self.tuner = None;
+        let profile = active_profile(&self.settings, self.tuned);
         if let Err(error) = self.platform.start_engine(&profile) {
             self.start_error = Some(error.clone());
             return Err(error);
@@ -233,6 +287,77 @@ impl<P: Platform> State<P> {
         self.active = Some(profile);
         self.apply_dns(self.settings.dns);
         Ok(())
+    }
+
+    /// Restarts the engine with `profile`, unless it was started with that one already.
+    fn switch(&mut self, profile: Profile) -> Result<(), String> {
+        if self.active == Some(profile) {
+            return Ok(());
+        }
+        self.platform.stop_engine();
+        self.active = Some(profile);
+        self.start_error = self.platform.start_engine(&profile).err();
+        self.start_error.clone().map_or(Ok(()), Err)
+    }
+
+    /// Starts the engine if needed, then measures the network. The user's connections keep the
+    /// current profile meanwhile, only without reassembly until a candidate needs it: the wider
+    /// capture would change what the lighter candidates are measured on.
+    fn tune(&mut self) -> Result<(), String> {
+        if self.settings.method != Method::Auto {
+            return Err("Choose the Automatic method to reconfigure it.".into());
+        }
+        self.start()?;
+        if self.tuner.is_some() {
+            return Ok(());
+        }
+        self.tuning_step = 0;
+        self.tuning_result = None;
+        let started = self
+            .switch(self.measuring_profile(false))
+            .and_then(|()| self.platform.start_tuner(self.settings.dns, self.tuned));
+        match started {
+            Ok(tuner) => {
+                self.tuner = Some(tuner);
+                Ok(())
+            }
+            Err(error) => {
+                self.finish(Outcome::Failed);
+                Err(error)
+            }
+        }
+    }
+
+    fn measuring_profile(&self, tcp_reassembly: bool) -> Profile {
+        Profile {
+            tcp_reassembly,
+            ..active_profile(&self.settings, self.tuned)
+        }
+    }
+
+    /// Ends the measurement and runs the profile it leaves. Only a profile that was saved
+    /// replaces the previous one, so a failed measurement changes nothing.
+    fn finish(&mut self, outcome: Outcome) {
+        self.tuner = None;
+        let running = self.platform.engine_status().phase == Phase::Running;
+        let (mut result, selected) = match outcome {
+            _ if !running => (TuningResult::Failed, None),
+            Outcome::Selected(profile) => (TuningResult::Selected, Some(profile)),
+            Outcome::Slow(profile) => (TuningResult::Slow, Some(profile)),
+            Outcome::NotBlocked(profile) => (TuningResult::NotBlocked, Some(profile)),
+            Outcome::NotFound => (TuningResult::NotFound, None),
+            Outcome::Unreachable => (TuningResult::Unreachable, None),
+            Outcome::Failed => (TuningResult::Failed, None),
+        };
+        if let Some(profile) = selected {
+            match self.platform.save_tuning(&profile) {
+                Ok(()) => self.tuned = Some(profile),
+                Err(_) => result = TuningResult::Failed,
+            }
+        }
+        // A failure is kept for the snapshot, like any failed start.
+        let _ = self.switch(active_profile(&self.settings, self.tuned));
+        self.tuning_result = Some(result);
     }
 
     /// DNS failure never stops the engine: it is kept for the snapshot.
@@ -248,18 +373,13 @@ impl<P: Platform> State<P> {
         next.validate()?;
         self.platform.save(&next)?;
         let mut result = Ok(());
-        if let Some(active) = self.active {
-            let profile = active_profile(&next);
-            if profile != active {
-                self.platform.stop_engine();
-                self.active = Some(profile);
-                match self.platform.start_engine(&profile) {
-                    Ok(()) => self.start_error = None,
-                    Err(error) => {
-                        self.start_error = Some(error.clone());
-                        result = Err(error);
-                    }
-                }
+        if self.active.is_some() {
+            if next.method != Method::Auto {
+                self.tuner = None;
+            }
+            // A running measurement picks the engine's profile itself when it ends.
+            if self.tuner.is_none() {
+                result = self.switch(active_profile(&next, self.tuned));
             }
             if next.dns != self.settings.dns {
                 self.platform.stop_dns();
@@ -299,8 +419,20 @@ impl<P: Platform> State<P> {
             settings: self.settings.clone(),
             profile: self
                 .active
-                .unwrap_or_else(|| active_profile(&self.settings)),
+                .unwrap_or_else(|| active_profile(&self.settings, self.tuned)),
             dns,
+            tuning: Tuning {
+                state: if self.tuner.is_some() {
+                    TuningState::Running
+                } else if self.tuned.is_some() {
+                    TuningState::Ready
+                } else {
+                    TuningState::Needed
+                },
+                step: self.tuning_step,
+                steps: CANDIDATES.len() as u8,
+                result: self.tuning_result,
+            },
             driver_ready: engine.driver_ready,
             message,
         }
@@ -310,8 +442,19 @@ impl<P: Platform> Backend for State<P> {
     fn execute(&mut self, command: Command) -> Response {
         let result = match command {
             Command::Status => Ok(()),
-            Command::Start => self.start(),
+            Command::Start => {
+                let stopped = self.platform.engine_status().phase != Phase::Running;
+                let started = self.start();
+                let first = stopped && self.tuned.is_none() && self.settings.method == Method::Auto;
+                if started.is_ok() && first {
+                    // The engine runs either way; the snapshot says that measuring failed.
+                    let _ = self.tune();
+                }
+                started
+            }
+            Command::Tune => self.tune(),
             Command::Stop => {
+                self.tuner = None;
                 self.platform.stop_dns();
                 self.platform.stop_engine();
                 self.active = None;
@@ -327,12 +470,26 @@ impl<P: Platform> Backend for State<P> {
             error: result.err(),
         }
     }
+
+    fn attend(&mut self) -> Option<Duration> {
+        while let Some(event) = self.tuner.as_ref().and_then(Tuner::next) {
+            match event {
+                Event::Step(step) => self.tuning_step = step,
+                Event::Reassemble(on, reply) => {
+                    let restarted = self.switch(self.measuring_profile(on)).is_ok();
+                    let _ = reply.send(restarted);
+                }
+                Event::Done(outcome) => self.finish(outcome),
+            }
+        }
+        self.tuner.is_some().then_some(TUNING_TICK)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Mutex, time::Duration};
+    use std::sync::Mutex;
     struct Fake {
         calls: Arc<Mutex<Vec<&'static str>>>,
         dropped: Arc<AtomicBool>,
@@ -469,9 +626,12 @@ mod tests {
         StartDns(DnsProvider),
         StopDns,
         Save,
+        Tune(DnsProvider, Option<Profile>),
+        SaveTuning(Profile),
     }
     /// Records calls. start_engine fails with "engine failed" when fail_engine,
     /// start_dns with "dns failed" when fail_dns; engine_status is Running while engine_on.
+    /// The network counts as measured, with the default profile, unless `untuned`.
     #[derive(Default)]
     struct FakePlatform {
         calls: Vec<Call>,
@@ -479,6 +639,10 @@ mod tests {
         fail_dns: bool,
         fail_save: bool,
         engine_on: bool,
+        untuned: bool,
+        fail_save_tuning: bool,
+        /// The running measurement's side of its events.
+        tuner: Option<mpsc::Sender<Event>>,
     }
 
     impl Platform for FakePlatform {
@@ -525,6 +689,26 @@ mod tests {
             }
             Ok(())
         }
+        fn start_tuner(
+            &mut self,
+            provider: DnsProvider,
+            kept: Option<Profile>,
+        ) -> Result<Tuner, String> {
+            self.calls.push(Call::Tune(provider, kept));
+            let (sender, events) = mpsc::channel();
+            self.tuner = Some(sender);
+            Ok(Tuner::scripted(events))
+        }
+        fn load_tuning(&mut self) -> Option<Profile> {
+            (!self.untuned).then(Profile::default)
+        }
+        fn save_tuning(&mut self, profile: &Profile) -> Result<(), String> {
+            self.calls.push(Call::SaveTuning(*profile));
+            if self.fail_save_tuning {
+                return Err("save failed".into());
+            }
+            Ok(())
+        }
     }
 
     fn reverse() -> Profile {
@@ -566,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_method_runs_the_default_profile_not_the_manual_one() {
+    fn auto_method_runs_the_measured_profile_not_the_manual_one() {
         assert_ne!(reverse(), Profile::default());
         let settings = Settings {
             method: Method::Auto,
@@ -784,5 +968,281 @@ mod tests {
         assert_eq!(response.error.as_deref(), Some("save failed"));
         assert_eq!(state.platform.calls, [Call::Save]);
         assert_eq!(response.snapshot.settings, Settings::default());
+    }
+
+    fn untuned() -> FakePlatform {
+        FakePlatform {
+            untuned: true,
+            ..FakePlatform::default()
+        }
+    }
+    /// An engine whose first start is measuring, with the calls so far cleared.
+    fn measuring(platform: FakePlatform) -> State<FakePlatform> {
+        let mut state = State::launch(platform, Settings::default());
+        let response = state.execute(Command::Start);
+        assert_eq!(response.error, None);
+        assert_eq!(response.snapshot.tuning.state, TuningState::Running);
+        state.platform.calls.clear();
+        state
+    }
+    fn report(state: &mut State<FakePlatform>, event: Event) -> Snapshot {
+        state.platform.tuner.as_ref().unwrap().send(event).unwrap();
+        state.attend();
+        state.execute(Command::Status).snapshot
+    }
+
+    #[test]
+    fn the_first_start_measures_and_later_starts_use_the_result() {
+        let mut state = State::launch(untuned(), Settings::default());
+        assert!(state.attend().is_none());
+        let snapshot = state.execute(Command::Start).snapshot;
+        assert_eq!(
+            state.platform.calls,
+            [
+                Call::StartEngine(Profile::default()),
+                Call::StartDns(DnsProvider::Cloudflare),
+                Call::Tune(DnsProvider::Cloudflare, None)
+            ]
+        );
+        assert_eq!(snapshot.phase, Phase::Running);
+        assert_eq!(snapshot.tuning.state, TuningState::Running);
+        assert_eq!(state.attend(), Some(TUNING_TICK));
+        assert_eq!(report(&mut state, Event::Step(3)).tuning.step, 3);
+
+        state.platform.calls.clear();
+        let chosen = CANDIDATES[2];
+        let snapshot = report(&mut state, Event::Done(Outcome::Selected(chosen)));
+        assert_eq!(
+            state.platform.calls,
+            [
+                Call::SaveTuning(chosen),
+                Call::StopEngine,
+                Call::StartEngine(chosen)
+            ]
+        );
+        assert_eq!(snapshot.profile, chosen);
+        assert_eq!(snapshot.tuning.state, TuningState::Ready);
+        assert_eq!(snapshot.tuning.result, Some(TuningResult::Selected));
+        assert!(state.attend().is_none());
+
+        state.execute(Command::Stop);
+        state.platform.calls.clear();
+        state.execute(Command::Start);
+        assert_eq!(
+            state.platform.calls,
+            [
+                Call::StartEngine(chosen),
+                Call::StartDns(DnsProvider::Cloudflare)
+            ]
+        );
+    }
+
+    #[test]
+    fn starting_with_windows_or_with_a_manual_profile_does_not_measure() {
+        let settings = Settings {
+            auto_connect: true,
+            ..Settings::default()
+        };
+        let mut state = State::launch(untuned(), settings);
+        let snapshot = state.execute(Command::Start).snapshot;
+        assert_eq!(snapshot.phase, Phase::Running);
+        assert_eq!(snapshot.tuning.state, TuningState::Needed);
+
+        let settings = Settings {
+            method: Method::Manual,
+            ..Settings::default()
+        };
+        let mut state = State::launch(untuned(), settings);
+        let snapshot = state.execute(Command::Start).snapshot;
+        assert_eq!(snapshot.tuning.state, TuningState::Needed);
+        assert!(state.execute(Command::Tune).error.is_some());
+        assert!(state.platform.tuner.is_none());
+    }
+
+    #[test]
+    fn tune_measures_again_from_a_stopped_or_a_running_engine() {
+        let mut state = State::launch(FakePlatform::default(), Settings::default());
+        let snapshot = state.execute(Command::Tune).snapshot;
+        assert_eq!(snapshot.phase, Phase::Running);
+        assert_eq!(snapshot.tuning.state, TuningState::Running);
+        // A second request does not start over.
+        state.platform.calls.clear();
+        assert_eq!(state.execute(Command::Tune).error, None);
+        assert!(state.platform.calls.is_empty());
+        report(&mut state, Event::Done(Outcome::Selected(CANDIDATES[4])));
+
+        // The light candidates are measured without the wider capture of the current profile.
+        state.platform.calls.clear();
+        state.execute(Command::Tune);
+        let light = Profile {
+            tcp_reassembly: false,
+            ..CANDIDATES[4]
+        };
+        assert_eq!(
+            state.platform.calls,
+            [
+                Call::StopEngine,
+                Call::StartEngine(light),
+                Call::Tune(DnsProvider::Cloudflare, Some(CANDIDATES[4]))
+            ]
+        );
+    }
+
+    #[test]
+    fn reassembly_is_switched_on_for_the_candidates_that_need_it() {
+        let mut state = measuring(untuned());
+        let (reply, mut answer) = oneshot::channel();
+        report(&mut state, Event::Reassemble(true, reply));
+        assert_eq!(answer.try_recv(), Ok(true));
+        let wide = Profile {
+            tcp_reassembly: true,
+            ..Profile::default()
+        };
+        assert_eq!(
+            state.platform.calls,
+            [Call::StopEngine, Call::StartEngine(wide)]
+        );
+        // Nothing worked: back to the narrow capture, and still not measured.
+        let snapshot = report(&mut state, Event::Done(Outcome::NotFound));
+        assert_eq!(snapshot.profile, Profile::default());
+        assert_eq!(snapshot.tuning.state, TuningState::Needed);
+        assert_eq!(snapshot.tuning.result, Some(TuningResult::NotFound));
+    }
+
+    #[test]
+    fn an_unsuccessful_measurement_keeps_the_previous_profile() {
+        let mut state = measuring(untuned());
+        report(&mut state, Event::Done(Outcome::Selected(CANDIDATES[3])));
+        for (outcome, result) in [
+            (Outcome::Unreachable, TuningResult::Unreachable),
+            (Outcome::NotFound, TuningResult::NotFound),
+            (Outcome::Failed, TuningResult::Failed),
+        ] {
+            state.execute(Command::Tune);
+            let snapshot = report(&mut state, Event::Done(outcome));
+            assert_eq!(snapshot.tuning.result, Some(result));
+            assert_eq!(snapshot.tuning.state, TuningState::Ready);
+            assert_eq!(snapshot.profile, CANDIDATES[3]);
+        }
+    }
+
+    /// On an open network too, the engine runs what was measured, not what ran before.
+    #[test]
+    fn an_open_network_uses_the_profile_that_was_measured() {
+        let mut state = measuring(untuned());
+        report(&mut state, Event::Done(Outcome::Selected(CANDIDATES[3])));
+        state.platform.calls.clear();
+        state.execute(Command::Tune);
+        assert!(state
+            .platform
+            .calls
+            .contains(&Call::Tune(DnsProvider::Cloudflare, Some(CANDIDATES[3]))));
+        let snapshot = report(&mut state, Event::Done(Outcome::NotBlocked(CANDIDATES[1])));
+        assert_eq!(snapshot.tuning.result, Some(TuningResult::NotBlocked));
+        assert_eq!(snapshot.profile, CANDIDATES[1]);
+    }
+
+    #[test]
+    fn a_result_that_cannot_be_saved_is_not_used() {
+        let mut state = measuring(FakePlatform {
+            fail_save_tuning: true,
+            ..untuned()
+        });
+        let snapshot = report(&mut state, Event::Done(Outcome::Selected(CANDIDATES[2])));
+        assert_eq!(snapshot.tuning.result, Some(TuningResult::Failed));
+        assert_eq!(snapshot.profile, Profile::default());
+    }
+
+    #[test]
+    fn a_result_from_an_engine_that_failed_is_discarded() {
+        let mut state = measuring(untuned());
+        state.platform.engine_on = false;
+        let snapshot = report(&mut state, Event::Done(Outcome::Selected(CANDIDATES[2])));
+        assert_eq!(snapshot.tuning.result, Some(TuningResult::Failed));
+        assert_eq!(snapshot.tuning.state, TuningState::Needed);
+        assert!(state.platform.calls.is_empty());
+    }
+
+    #[test]
+    fn stopping_or_choosing_manual_cancels_the_measurement() {
+        let mut state = measuring(untuned());
+        let snapshot = state.execute(Command::Stop).snapshot;
+        assert_eq!(snapshot.phase, Phase::Stopped);
+        assert_eq!(snapshot.tuning.state, TuningState::Needed);
+        assert_eq!(snapshot.tuning.result, None);
+
+        let mut state = measuring(untuned());
+        let snapshot = state
+            .execute(Command::Configure(Settings {
+                method: Method::Manual,
+                manual: reverse(),
+                ..Settings::default()
+            }))
+            .snapshot;
+        assert_eq!(snapshot.profile, reverse());
+        assert_eq!(snapshot.tuning.state, TuningState::Needed);
+        assert!(state.attend().is_none());
+    }
+
+    #[test]
+    fn other_settings_do_not_disturb_the_measurement() {
+        let mut state = measuring(untuned());
+        let (reply, _answer) = oneshot::channel();
+        report(&mut state, Event::Reassemble(true, reply));
+        state.platform.calls.clear();
+        let snapshot = state
+            .execute(Command::Configure(Settings {
+                auto_connect: true,
+                dns: DnsProvider::Quad9,
+                ..Settings::default()
+            }))
+            .snapshot;
+        assert_eq!(snapshot.tuning.state, TuningState::Running);
+        assert_eq!(
+            state.platform.calls,
+            [
+                Call::Save,
+                Call::StopDns,
+                Call::StartDns(DnsProvider::Quad9)
+            ]
+        );
+    }
+
+    /// The window may be closed: a measurement ends without any further command.
+    #[tokio::test]
+    async fn the_control_thread_applies_a_result_on_its_own() {
+        let (sender, events) = mpsc::channel();
+        let applied = Arc::new(AtomicBool::new(false));
+        struct Measuring(State<FakePlatform>, Arc<AtomicBool>);
+        impl Backend for Measuring {
+            fn execute(&mut self, command: Command) -> Response {
+                self.0.execute(command)
+            }
+            fn attend(&mut self) -> Option<Duration> {
+                let wait = self.0.attend();
+                self.1.store(self.0.tuned.is_some(), Ordering::Release);
+                wait
+            }
+        }
+        let seen = applied.clone();
+        let (controller, ready) = Controller::spawn(move || {
+            let mut state = measuring(untuned());
+            state.tuner = Some(Tuner::scripted(events));
+            Ok(Measuring(state, seen))
+        })
+        .unwrap();
+        ready.await.unwrap().unwrap();
+        assert!(!applied.load(Ordering::Acquire));
+        sender
+            .send(Event::Done(Outcome::Selected(CANDIDATES[1])))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !applied.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        controller.shutdown().await.unwrap();
     }
 }

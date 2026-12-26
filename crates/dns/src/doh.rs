@@ -6,14 +6,15 @@ use http::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{Method, Request, StatusCode, Uri};
 use rustls::pki_types::ServerName;
 use std::future::{poll_fn, Future};
-use std::net::{IpAddr, SocketAddr};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::error::Elapsed;
 use tokio::time::{timeout_at, Instant};
@@ -62,7 +63,7 @@ pub(crate) fn authority(address: IpAddr) -> String {
 }
 
 /// ring provider, safe default TLS versions, webpki-roots anchors and ALPN `h2` only.
-pub(crate) fn tls_config() -> Arc<rustls::ClientConfig> {
+pub fn tls_config() -> Arc<rustls::ClientConfig> {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     // ring is required: aws-lc-rs needs cmake and nasm to build. rustls deprecates the ring
     // provider only because it lacks post-quantum key exchange.
@@ -203,19 +204,53 @@ pub(crate) trait Connect: Send + Sync + 'static {
 /// TCP to port 443, then TLS checked against the IP address itself (so no SNI), then HTTP/2.
 pub(crate) struct TlsConnect {
     tls: TlsConnector,
+    /// Told the local address of every connection before it opens.
+    on_bind: Option<OnBind>,
+    /// What `on_bind` returned, kept as long as the connections may be in use.
+    held: std::sync::Mutex<Vec<Box<dyn Send>>>,
 }
+
+/// Marks a connection by its local address until the returned value is dropped.
+pub type OnBind = Arc<dyn Fn(SocketAddr) -> Box<dyn Send> + Send + Sync>;
 
 impl TlsConnect {
     pub(crate) fn new() -> Self {
         Self {
             tls: TlsConnector::from(tls_config()),
+            on_bind: None,
+            held: Default::default(),
         }
+    }
+
+    pub(crate) fn marked(on_bind: OnBind) -> Self {
+        Self {
+            on_bind: Some(on_bind),
+            ..Self::new()
+        }
+    }
+
+    pub(crate) async fn open(&self, address: SocketAddr) -> io::Result<TcpStream> {
+        let Some(on_bind) = &self.on_bind else {
+            return TcpStream::connect(address).await;
+        };
+        let (socket, any): (_, IpAddr) = match address {
+            SocketAddr::V4(_) => (TcpSocket::new_v4()?, Ipv4Addr::UNSPECIFIED.into()),
+            SocketAddr::V6(_) => (TcpSocket::new_v6()?, Ipv6Addr::UNSPECIFIED.into()),
+        };
+        socket.bind((any, 0).into())?;
+        let hold = on_bind(socket.local_addr()?);
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(hold);
+        socket.connect(address).await
     }
 }
 
 impl Connect for TlsConnect {
     async fn connect(&self, address: IpAddr) -> Result<DohConnection, DohError> {
-        let tcp = TcpStream::connect(SocketAddr::new(address, HTTPS_PORT))
+        let tcp = self
+            .open(SocketAddr::new(address, HTTPS_PORT))
             .await
             .map_err(|_| DohError::Connect)?;
         let _ = tcp.set_nodelay(true);

@@ -6,9 +6,12 @@ fn main() {
             "get_snapshot",
             "start_engine",
             "stop_engine",
+            "tune_engine",
             "save_settings",
             "get_launch_at_login",
             "set_launch_at_login",
+            "get_language",
+            "set_language",
         ]),
     ))
     .expect("TairaDPI permission manifest could not be generated");

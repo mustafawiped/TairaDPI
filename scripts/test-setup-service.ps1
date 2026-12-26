@@ -136,6 +136,13 @@ try {
     $setupBytes = [IO.File]::ReadAllBytes((Join-Path $repo 'src-tauri\windows\setup-service.ps1'))
     Assert-True ($setupBytes.Length -gt 3 -and $setupBytes[0] -eq 0xEF -and $setupBytes[1] -eq 0xBB -and $setupBytes[2] -eq 0xBF) 'setup-service.ps1 has a UTF-8 BOM'
     Assert-True (@([IO.File]::ReadAllBytes($PSCommandPath) | Where-Object { $_ -ge 0x80 }).Count -eq 0) 'test file is ASCII-only'
+    # The scripts are English-only; ASCII also survives every console code page.
+    $setupText = [Text.Encoding]::ASCII.GetString($setupBytes, 3, $setupBytes.Length - 3)
+    Assert-True (@($setupBytes[3..($setupBytes.Length - 1)] | Where-Object { $_ -ge 0x80 }).Count -eq 0) 'setup-service.ps1 is ASCII-only after its BOM'
+    Assert-True ($setupText.Contains('ERROR: Administrator rights are required.')) 'setup-service.ps1 messages are English'
+    foreach ($script in @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File)) {
+        Assert-True (@([IO.File]::ReadAllBytes($script.FullName) | Where-Object { $_ -ge 0x80 }).Count -eq 0) "script is ASCII-only: $($script.Name)"
+    }
     Write-Host 'PASS: file encodings'
 
     # A loaded driver keeps WinDivert64.sys mapped as an image: Windows refuses
@@ -344,7 +351,8 @@ public static extern bool FreeLibrary(IntPtr module);
     Assert-True (($resources -join '|') -ceq ($expectedResources -join '|')) 'installer resources are the seven expected pairs'
     $nsis = $installer.bundle.windows.nsis
     Assert-True ($nsis.installMode -ceq 'perMachine') 'per-machine install'
-    Assert-True ((@($nsis.languages) -join ',') -ceq 'Turkish') 'Turkish is the only installer language'
+    Assert-True ((@($nsis.languages) -join ',') -ceq 'English,Turkish') 'installer languages are English (the fallback), then Turkish'
+    Assert-True ($nsis.displayLanguageSelector -eq $false) 'the Windows UI language picks the installer language'
     Assert-True ($nsis.installerHooks -ceq 'windows/installer-hooks.nsh') 'installer hooks path'
     $npmScript = $package.scripts.PSObject.Properties['desktop:installer']
     Assert-True ($null -ne $npmScript -and $npmScript.Value -ceq 'tauri build --bundles nsis --config src-tauri/tauri.installer.conf.json') 'npm desktop:installer script'
@@ -360,6 +368,30 @@ public static extern bool FreeLibrary(IntPtr module);
     Assert-True (-not $hooks.Contains('Delete /REBOOTOK "$INSTDIR\WinDivert64.sys"')) 'the live driver path is never left to a restart'
     Assert-True ($hooks -cmatch '(?m)^\s*SetRebootFlag false\s*$') 'no restart prompt for side copies'
     Write-Host 'PASS: installer configuration'
+
+    # Every installer text goes through the two message macros with a Turkish and
+    # an English version; Turkish shows only when the installer runs in Turkish.
+    foreach ($show in @(@('TAIRA_STOP_MESSAGE', 'MessageBox MB_ICONSTOP\|MB_OK', ' /SD IDOK'), @('TAIRA_DETAIL', 'DetailPrint', ''))) {
+        $body = '(?m)^!macro ' + $show[0] + ' TURKISH ENGLISH\r?\n  \$\{If\} \$LANGUAGE == 1055\r?\n    ' + $show[1] + ' "\$\{TURKISH\}"' + $show[2] +
+            '\r?\n  \$\{Else\}\r?\n    ' + $show[1] + ' "\$\{ENGLISH\}"' + $show[2] + '\r?\n  \$\{EndIf\}\r?\n!macroend\r?$'
+        Assert-True ($hooks -cmatch $body) "$($show[0]) picks the text by installer language"
+    }
+    Assert-True ([regex]::Matches($hooks, '(?m)^\s*(?:MessageBox|DetailPrint)\b').Count -eq 4) 'no hook text bypasses the message macros'
+    $messages = [regex]::Matches($hooks, '(?m)^\s*!insertmacro (?:TAIRA_STOP_MESSAGE|TAIRA_DETAIL) \\\r?\n\s*"([^"\r\n]+)" \\\r?\n\s*"([^"\r\n]+)"\r?$')
+    Assert-True ($messages.Count -eq 5 -and [regex]::Matches($hooks, '!insertmacro (?:TAIRA_STOP_MESSAGE|TAIRA_DETAIL)\b').Count -eq 5) 'five hook messages, each with two texts'
+    foreach ($message in $messages) {
+        Assert-True ($message.Groups[1].Value -cmatch '[^\x00-\x7F]') "Turkish text comes first: $($message.Groups[2].Value)"
+        Assert-True ($message.Groups[2].Value -cnotmatch '[^\x00-\x7F]') "English text comes second: $($message.Groups[2].Value)"
+    }
+    Write-Host 'PASS: installer messages in English and Turkish'
+
+    # Read as text only: the build script itself never runs here.
+    $buildScript = [IO.File]::ReadAllText((Join-Path $repo 'scripts\build.ps1'))
+    Assert-True ($buildScript.Contains("Copy-Item -LiteralPath 'README.md','README.tr.md','THIRD_PARTY_NOTICES.md'")) 'both README files are copied'
+    $packageFiles = [regex]::Match($buildScript, '(?m)^\s*\$files = @\(([^)]*)\)').Groups[1].Value
+    foreach ($name in @('README.md', 'README.tr.md', 'GETTING-STARTED.txt')) { Assert-True ($packageFiles.Contains("'$name'")) "package lists, hashes and archives $name" }
+    Assert-True ($buildScript.Contains("(Join-Path `$out 'GETTING-STARTED.txt') -Value `$instructions")) 'the guide is written as GETTING-STARTED.txt'
+    Write-Host 'PASS: package file list'
 
     Write-Host ('Setup script tests passed (PowerShell {0}).' -f $PSVersionTable.PSVersion)
 } finally {

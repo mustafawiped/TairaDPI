@@ -25,14 +25,15 @@ pub struct Divert {
 
 impl Divert {
     pub fn open(directory: &Path, filter: &str) -> Result<Self, String> {
-        let filter = CString::new(filter).map_err(|_| "WinDivert filtresi geçersiz.")?;
+        let filter = CString::new(filter).map_err(|_| "The WinDivert filter is invalid.")?;
         let device = Device::open(Api::load(directory)?, &filter)?;
         Ok(Self { device })
     }
 
     pub fn receiver(&self) -> Result<Receiver<'_>, String> {
-        let operation = ReceiveOperation::new(&self.device)
-            .map_err(|error| format!("Paket alma olayı oluşturulamadı (Windows {error})."))?;
+        let operation = ReceiveOperation::new(&self.device).map_err(|error| {
+            format!("The packet receive event could not be created (Windows {error}).")
+        })?;
         Ok(Receiver { operation })
     }
 
@@ -129,7 +130,7 @@ impl Signal {
         let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
         if event.is_null() {
             return Err(format!(
-                "Sinyal olayı oluşturulamadı (Windows {}).",
+                "The signal event could not be created (Windows {}).",
                 os_error()
             ));
         }
@@ -174,13 +175,13 @@ impl Route {
 /// Checks a network-layer filter with `WinDivertHelperCompileFilter`; never opens the driver.
 #[doc(hidden)]
 pub fn compile_filter(directory: &Path, filter: &str) -> Result<(), String> {
-    let filter = CString::new(filter).map_err(|_| "WinDivert filtresi geçersiz.")?;
+    let filter = CString::new(filter).map_err(|_| "The WinDivert filter is invalid.")?;
     let api = Api::load(directory)?;
     // SAFETY: the hash-pinned 2.2 x64 DLL exports this helper with this signature.
     let compile = unsafe {
         api._library
             .get::<CompileFilter>(b"WinDivertHelperCompileFilter\0")
-            .map_err(|_| "WinDivert API sürümü uyumsuz.")?
+            .map_err(|_| "The WinDivert API version is not compatible.")?
     };
     let (mut error, mut position) = (std::ptr::null(), 0);
     // SAFETY: a null object buffer only validates the filter; both outputs are live locals.
@@ -195,7 +196,9 @@ pub fn compile_filter(directory: &Path, filter: &str) -> Result<(), String> {
         )
     };
     if valid == 0 {
-        return Err(format!("WinDivert filtresi geçersiz (konum {position})."));
+        return Err(format!(
+            "The WinDivert filter is invalid (position {position})."
+        ));
     }
     Ok(())
 }
@@ -214,7 +217,7 @@ pub fn helper_checksums(directory: &Path, packet: &mut [u8]) -> Result<(), Strin
         )
     };
     if ok == 0 {
-        return Err("Checksum'lar hesaplanamadı.".into());
+        return Err("The checksums could not be calculated.".into());
     }
     Ok(())
 }

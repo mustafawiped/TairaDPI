@@ -34,7 +34,7 @@
   "bundle": {
     "active": false,
     "targets": ["nsis"],
-    "shortDescription": "Yerel DPI aşma aracı",
+    "shortDescription": "Local DPI bypass tool",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
   }
 }

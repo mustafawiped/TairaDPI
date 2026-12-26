@@ -14,7 +14,7 @@
     "windows": {
       "nsis": {
         "installMode": "perMachine",
-        "languages": ["Turkish"],
+        "languages": ["English", "Turkish"],
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
         "installerHooks": "windows/installer-hooks.nsh"

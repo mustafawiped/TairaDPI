@@ -92,6 +92,12 @@ impl FlowKey {
     pub(crate) fn scope(&self) -> u64 {
         self.scope
     }
+    pub(crate) fn is_ipv6(&self) -> bool {
+        self.ipv6
+    }
+    pub(crate) fn source_port(&self) -> u16 {
+        self.source_port
+    }
 }
 pub(crate) struct TcpView<'a> {
     pub key: FlowKey,

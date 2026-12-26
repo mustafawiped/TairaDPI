@@ -1,11 +1,19 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useState, type RefObject } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { Collapsible } from '@astryxdesign/core/Collapsible';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Switch } from '@astryxdesign/core/Switch';
 import { AdvancedSettings } from './AdvancedSettings';
 import { ConnectionSettings } from './ConnectionSettings';
+import { useLanguage, type Language } from './i18n/Language';
 import { Sheet } from './Sheet';
 import type { Engine } from './useEngine';
 
-const number = (value: number | undefined) =>
-  value === undefined ? '—' : value.toLocaleString('tr-TR');
+// Each language is named in itself, so it is found from any other.
+const languages: readonly (readonly [Language, string])[] = [
+  ['en', 'English'],
+  ['tr', 'Türkçe'],
+];
 
 export function SettingsSheet({
   engine,
@@ -20,157 +28,167 @@ export function SettingsSheet({
   onOpenSetup: () => void;
   fallbackFocus?: RefObject<HTMLElement | null>;
 }) {
+  const { language, text: all, unsaved, choose } = useLanguage();
+  const { settings: text, actions, locale } = all;
+  const number = (value: number | undefined) =>
+    value === undefined ? '—' : value.toLocaleString(locale);
   const { snapshot, entries } = engine;
-  // A save disables every control, and Chromium then drops focus to <body>. When the save
-  // settles, focus goes back to the control the user was on, so keyboard users keep their place.
-  // Focus that went anywhere else meanwhile stays there.
-  const lastFocused = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const control = lastFocused.current;
-    if (engine.pending !== null || !control) return;
-    if (document.activeElement && document.activeElement !== document.body) return;
-    if (control.isConnected && !control.matches(':disabled')) control.focus();
-  }, [engine.pending]);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const settings = snapshot?.settings ?? null;
   const locked = snapshot === null || engine.pending !== null;
   const loginLocked = !engine.loginKnown || engine.pending !== null;
   const manualLocked = locked || settings?.method !== 'manual';
   const buffer = snapshot
-    ? `${number(snapshot.pendingFlows)} / ${(snapshot.bufferedBytes / 1024).toLocaleString(
-        'tr-TR',
-        {
-          minimumFractionDigits: 1,
-          maximumFractionDigits: 1,
-        },
-      )} KiB`
+    ? `${number(snapshot.pendingFlows)} / ${(snapshot.bufferedBytes / 1024).toLocaleString(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      })} KiB`
     : '—';
   const counters: readonly (readonly [string, string])[] = [
-    ['İşlenen aday', number(snapshot?.captured)],
-    ['Bölünen paket', number(snapshot?.split)],
-    ['İlk segmentte bölünen', number(snapshot?.firstSegment)],
-    ['Birleştirilen başlangıç', number(snapshot?.reassembled)],
-    ['Gönderilen sahte paket', number(snapshot?.fakeSent)],
-    ['Paket hatası', number(snapshot?.errors)],
-    ['Bekleyen akış / tampon', buffer],
+    [text.captured, number(snapshot?.captured)],
+    [text.split, number(snapshot?.split)],
+    [text.firstSegment, number(snapshot?.firstSegment)],
+    [text.reassembled, number(snapshot?.reassembled)],
+    [text.fakeSent, number(snapshot?.fakeSent)],
+    [text.errors, number(snapshot?.errors)],
+    [text.pending, buffer],
   ];
   return (
     <Sheet
-      title="Ayarlar"
+      title={text.title}
       onClose={onClose}
       fallbackFocus={fallbackFocus}
-      onFocus={(event) => {
-        if (event.target instanceof HTMLElement) lastFocused.current = event.target;
-      }}
+      status={
+        // Always in the sheet so a failed save is announced. It stays under the header, so the
+        // notice shows wherever the sheet is scrolled; with no error it takes no space.
+        <div className="sheet-status" role="status">
+          {engine.actionError && (
+            <div className="notice" data-tone="warn">
+              <span className="notice-text">{all.message(engine.actionError)}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                label={actions.close}
+                onClick={engine.dismissError}
+              />
+            </div>
+          )}
+        </div>
+      }
     >
-      {/* Always in the sheet so a failed save is announced. It sticks under the header, so the
-          notice shows wherever the sheet is scrolled; with no error it takes no space. */}
-      <div className="sheet-status" role="status">
-        {engine.actionError && (
-          <div className="notice" data-tone="warn">
-            <span className="notice-text">{engine.actionError}</span>
-            <button type="button" className="text-button" onClick={engine.dismissError}>
-              Kapat
-            </button>
-          </div>
-        )}
-      </div>
-      {snapshot === null && <p className="note">Yerel hizmet bağlı değil; ayarlar kilitli.</p>}
+      {snapshot === null && <p className="note">{text.locked}</p>}
       <section className="group">
-        <h3>Başlangıç</h3>
-        <label className="switch-row">
-          Windows açılınca DPI’ı başlat
-          <input
-            type="checkbox"
-            role="switch"
-            className="switch"
-            checked={settings?.autoConnect ?? false}
-            disabled={locked}
-            onChange={(event) =>
-              settings && void engine.configure({ ...settings, autoConnect: event.target.checked })
-            }
-          />
-        </label>
-        <label className="switch-row">
-          Oturum açılınca tepside başlat
-          <input
-            type="checkbox"
-            role="switch"
-            className="switch"
-            checked={engine.launchAtLogin}
-            disabled={loginLocked}
-            onChange={(event) => void engine.setLogin(event.target.checked)}
-          />
-        </label>
-        <p className="note">Pencereyi kapatınca TairaDPI tepside çalışmaya devam eder.</p>
+        <h3>{text.startup}</h3>
+        <Switch
+          label={text.autoConnect}
+          labelPosition="start"
+          labelSpacing="spread"
+          value={settings?.autoConnect ?? false}
+          isDisabled={locked}
+          onChange={(autoConnect) =>
+            settings && void engine.configure({ ...settings, autoConnect })
+          }
+        />
+        <Switch
+          label={text.launchAtLogin}
+          labelPosition="start"
+          labelSpacing="spread"
+          value={engine.launchAtLogin}
+          isDisabled={loginLocked}
+          onChange={(enabled) => void engine.setLogin(enabled)}
+        />
+        <p className="note">{text.tray}</p>
       </section>
       <section className="group">
-        <h3>Bağlantı</h3>
+        <h3>{text.connection}</h3>
         <ConnectionSettings
           settings={settings}
           disabled={locked}
+          tuning={snapshot?.tuning.state === 'running'}
           onChange={(next) => void engine.configure(next)}
+          onTune={() => {
+            // Progress and the result show on the main screen.
+            void engine.tune();
+            onClose();
+          }}
         />
       </section>
-      <details className="details">
-        <summary>Gelişmiş</summary>
-        <h4>Elle profil</h4>
-        {settings?.method !== 'manual' && (
-          <p className="note">Bu alanlar yalnız Elle yönteminde düzenlenir.</p>
-        )}
-        <AdvancedSettings
-          profile={settings?.manual ?? null}
-          disabled={manualLocked}
-          onChange={(manual) => settings && void engine.configure({ ...settings, manual })}
-        />
-        <h4>Sayaçlar</h4>
-        <dl className="counters">
-          {counters.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-        <h4>Son olaylar</h4>
-        {entries.length === 0 ? (
-          <p className="note">Henüz olay yok.</p>
-        ) : (
-          <ol className="events">
-            {entries.map((entry) => (
-              <li key={entry.id} data-kind={entry.kind}>
-                <time>{entry.time.toLocaleTimeString('tr-TR')}</time>
-                <span>{entry.message}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-        <button
-          type="button"
-          className="button"
-          disabled={entries.length === 0}
-          onClick={engine.clearEntries}
+      <section className="group">
+        <h3>{text.language}</h3>
+        <SegmentedControl
+          label={text.language}
+          layout="fill"
+          value={language}
+          onChange={(value) => value !== language && choose(value as Language)}
         >
-          Listeyi temizle
-        </button>
-        <p className="note">IP adresleri, alan adları ve paket içerikleri kaydedilmez.</p>
-      </details>
-      <details className="details">
-        <summary>Hakkında</summary>
-        <p>TairaDPI {version}</p>
-        <p>
-          {snapshot
-            ? 'Yerel hizmet bağlı.'
-            : (engine.connectionError ?? 'Yerel hizmet bağlı değil.')}
-        </p>
-        <ul className="privacy">
-          <li>Trafik kaydı, analiz veya hesap yok.</li>
-          <li>DNS koruması açıkken sorgular seçtiğin sağlayıcıya şifreli gider.</li>
-          <li>TairaDPI bir VPN değildir; IP adresini gizlemez.</li>
-        </ul>
-        <button type="button" className="button" onClick={onOpenSetup}>
-          Kurulum rehberi
-        </button>
-      </details>
+          {languages.map(([value, name]) => (
+            <SegmentedControlItem key={value} value={value} label={name} />
+          ))}
+        </SegmentedControl>
+        {unsaved && (
+          <p className="note" role="status">
+            {text.languageNotSaved}
+          </p>
+        )}
+      </section>
+      <Collapsible trigger={text.advanced} isOpen={advancedOpen} onOpenChange={setAdvancedOpen}>
+        <div className="fold">
+          <h4>{text.manualProfile}</h4>
+          {settings?.method !== 'manual' && <p className="note">{text.manualOnly}</p>}
+          <AdvancedSettings
+            profile={settings?.manual ?? null}
+            disabled={manualLocked}
+            onChange={(manual) => settings && void engine.configure({ ...settings, manual })}
+          />
+          <h4>{text.counters}</h4>
+          <dl className="counters">
+            {counters.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <h4>{text.events}</h4>
+          {entries.length === 0 ? (
+            <p className="note">{text.noEvents}</p>
+          ) : (
+            <ol className="events">
+              {entries.map((entry) => (
+                <li key={entry.id} data-kind={entry.kind}>
+                  <time>{entry.time.toLocaleTimeString(locale)}</time>
+                  <span>{all.message(entry.message)}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          <Button
+            label={text.clear}
+            isDisabled={entries.length === 0}
+            onClick={engine.clearEntries}
+          />
+          <p className="note">{text.eventPrivacy}</p>
+        </div>
+      </Collapsible>
+      <Collapsible trigger={text.about} isOpen={aboutOpen} onOpenChange={setAboutOpen}>
+        <div className="fold">
+          <p>TairaDPI {version}</p>
+          <p>
+            {snapshot
+              ? text.connected
+              : engine.connectionError
+                ? all.message(engine.connectionError)
+                : text.disconnected}
+          </p>
+          <ul className="privacy">
+            {text.privacy.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <Button label={actions.setup} onClick={onOpenSetup} />
+        </div>
+      </Collapsible>
     </Sheet>
   );
 }

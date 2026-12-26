@@ -23,19 +23,19 @@ function Get-TairaInstallDir {
 }
 
 function Assert-TairaInstallDir([string]$InstallDir) {
-    if (-not [Environment]::Is64BitOperatingSystem -or -not [Environment]::Is64BitProcess) { throw 'Windows x64 ve 64-bit PowerShell gereklidir.' }
+    if (-not [Environment]::Is64BitOperatingSystem -or -not [Environment]::Is64BitProcess) { throw 'Windows x64 and 64-bit PowerShell are required.' }
     $expected = Get-TairaInstallDir
     # The service runs as LocalSystem from this folder; a folder chosen by the
     # user could sit under a parent that normal users can write to.
-    if ([string]::IsNullOrWhiteSpace($InstallDir)) { throw "TairaDPI yalnız $expected klasörüne kurulabilir." }
+    if ([string]::IsNullOrWhiteSpace($InstallDir)) { throw "TairaDPI can only be installed in $expected." }
     $actual = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
-    if (-not [string]::Equals($actual, $expected, [StringComparison]::OrdinalIgnoreCase)) { throw "TairaDPI yalnız $expected klasörüne kurulabilir." }
+    if (-not [string]::Equals($actual, $expected, [StringComparison]::OrdinalIgnoreCase)) { throw "TairaDPI can only be installed in $expected." }
 }
 
 function Assert-TairaRegularPath([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     while ($null -ne $item) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Bağlantı/reparse point reddedildi: $($item.FullName)" }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link/reparse point rejected: $($item.FullName)" }
         $item = if ($item -is [IO.DirectoryInfo]) { $item.Parent } else { $item.Directory }
     }
 }
@@ -53,17 +53,17 @@ function Get-TairaServiceCommand([string]$InstallDir, [string]$Sid) {
 
 function Get-TairaServiceOwnerSid([string]$PathName, [string]$InstallDir) {
     $prefix = Get-TairaServiceCommand $InstallDir ''
-    if (-not $PathName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Beklenmeyen hizmet yolu/sahibi; işlem durduruldu.' }
+    if (-not $PathName.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected service path/owner; operation stopped.' }
     $sid = $PathName.Substring($prefix.Length)
     # Anything after the SID, such as an extra argument, fails this check.
-    if (-not (Test-TairaOwnerSid $sid)) { throw 'Beklenmeyen hizmet yolu/sahibi; işlem durduruldu.' }
+    if (-not (Test-TairaOwnerSid $sid)) { throw 'Unexpected service path/owner; operation stopped.' }
     return $sid
 }
 
 # Returns the owner SID of an existing service after checking it is ours.
 function Get-TairaVerifiedServiceSid([object]$Service, [string]$InstallDir) {
     $sid = Get-TairaServiceOwnerSid $Service.PathName $InstallDir
-    if ($Service.StartName -ne 'LocalSystem') { throw 'Beklenmeyen hizmet yolu/sahibi; işlem durduruldu.' }
+    if ($Service.StartName -ne 'LocalSystem') { throw 'Unexpected service path/owner; operation stopped.' }
     return $sid
 }
 
@@ -92,11 +92,11 @@ function New-TairaRegistryAcl {
 function Assert-TairaDriverFiles([string]$Directory) {
     foreach ($name in @($TairaDriverHashes.Keys)) {
         $path = Join-Path $Directory $name
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "$name eksik veya doğrulanamadı." }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "$name is missing or could not be verified." }
         Assert-TairaRegularPath $path
-        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $TairaDriverHashes[$name]) { throw "$name eksik veya doğrulanamadı." }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $TairaDriverHashes[$name]) { throw "$name is missing or could not be verified." }
     }
-    if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $Directory 'WinDivert64.sys')).Status -ne 'Valid') { throw 'Sürücü imzası doğrulanamadı.' }
+    if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $Directory 'WinDivert64.sys')).Status -ne 'Valid') { throw 'Could not verify the driver signature.' }
 }
 
 # The installer may run under another administrator account (UAC credentials).
@@ -116,7 +116,7 @@ function Get-TairaSessionShellOwnerSid {
 
 function Assert-TairaAccountExists([string]$Sid) {
     try { $null = [System.Security.Principal.SecurityIdentifier]::new($Sid).Translate([System.Security.Principal.NTAccount]) }
-    catch { throw 'Yetkili kullanıcı hesabı bulunamadı.' }
+    catch { throw 'The authorized user account was not found.' }
 }
 
 function Resolve-TairaOwnerSid([string]$InstallDir) {
@@ -124,16 +124,16 @@ function Resolve-TairaOwnerSid([string]$InstallDir) {
     if (Test-Path -LiteralPath $marker) {
         Assert-TairaRegularPath $marker
         $item = Get-Item -LiteralPath $marker -Force
-        if ($item -isnot [IO.FileInfo] -or $item.Length -gt 68) { throw 'Geçersiz kurulum işareti; işlem durduruldu.' }
+        if ($item -isnot [IO.FileInfo] -or $item.Length -gt 68) { throw 'Invalid install marker; operation stopped.' }
         $value = [IO.File]::ReadAllText($marker)
-        if (-not (Test-TairaOwnerSid $value)) { throw 'Kurulum sahibi doğrulanamadı.' }
+        if (-not (Test-TairaOwnerSid $value)) { throw 'Could not verify the install owner.' }
         return $value
     }
     $shellOwner = Get-TairaSessionShellOwnerSid
     if (Test-TairaOwnerSid $shellOwner) { return $shellOwner }
     $current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     if (Test-TairaOwnerSid $current) { return $current }
-    throw 'Yetkili kullanıcı belirlenemedi.'
+    throw 'Could not determine the authorized user.'
 }
 
 function Write-TairaOwnerMarker([string]$InstallDir, [string]$Sid) {
@@ -143,7 +143,7 @@ function Write-TairaOwnerMarker([string]$InstallDir, [string]$Sid) {
 function Set-TairaDirectoryAcl([string]$InstallDir) {
     Assert-TairaRegularPath $InstallDir
     Set-Acl -LiteralPath $InstallDir -AclObject (New-TairaDirectoryAcl)
-    if (-not (Get-Acl -LiteralPath $InstallDir).AreAccessRulesProtected) { throw 'Klasör izinleri ayarlanamadı.' }
+    if (-not (Get-Acl -LiteralPath $InstallDir).AreAccessRulesProtected) { throw 'Could not set the folder permissions.' }
 }
 
 function Get-TairaServiceInfo {
@@ -153,17 +153,17 @@ function Get-TairaServiceInfo {
 }
 
 function New-TairaServiceEntry([string]$Command) {
-    New-Service -Name $TairaServiceName -BinaryPathName $Command -DisplayName 'TairaDPI yerel paket motoru' -Description 'TairaDPI yerel kontrol hizmeti. DPI motoru varsayılan olarak kapalıdır.' -StartupType Automatic | Out-Null
+    New-Service -Name $TairaServiceName -BinaryPathName $Command -DisplayName 'TairaDPI local packet engine' -Description 'TairaDPI local control service. The DPI engine is off by default.' -StartupType Automatic | Out-Null
 }
 
 function Set-TairaServiceSecurity([string]$Sid) {
     # The SID goes into an SDDL string; never pass one that was not checked.
-    if (-not (Test-TairaOwnerSid $Sid)) { throw 'Geçerli bir Windows kullanıcı SID değeri gerekli.' }
+    if (-not (Test-TairaOwnerSid $Sid)) { throw 'A valid Windows user SID is required.' }
     # Owner may query identity/status; all motor commands use the private pipe.
     & "$env:SystemRoot\System32\sc.exe" sdset $TairaServiceName "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;LC;;;$Sid)" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Hizmet erişim listesi ayarlanamadı.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not set the service access list.' }
     & "$env:SystemRoot\System32\sc.exe" privs $TairaServiceName 'SeChangeNotifyPrivilege/SeLoadDriverPrivilege' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Hizmet ayrıcalık sınırı ayarlanamadı.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not set the service privilege limit.' }
 }
 
 # Tests pass a throwaway HKCU key and an ACL that keeps their own access.
@@ -177,11 +177,11 @@ function Initialize-TairaSettings {
     try {
         # A new key inherits the administrator-only ACL of the service key.
         $created = $base.CreateSubKey($path, $true)
-        if ($null -eq $created) { throw 'Ayar anahtarı açılamadı.' }
+        if ($null -eq $created) { throw 'Could not open the settings key.' }
         $created.Dispose()
         $rights = [System.Security.AccessControl.RegistryRights]'ReadKey, SetValue, ChangePermissions, TakeOwnership'
         $key = $base.OpenSubKey($path, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, $rights)
-        if ($null -eq $key) { throw 'Ayar anahtarı açılamadı.' }
+        if ($null -eq $key) { throw 'Could not open the settings key.' }
         try {
             # Apply the ACL to the open handle; Set-Acl can misresolve HKLM: paths.
             if ($PSVersionTable.PSVersion.Major -ge 6) {
@@ -191,7 +191,7 @@ function Initialize-TairaSettings {
                 $key.SetAccessControl($Security)
                 $actual = $key.GetAccessControl()
             }
-            if (-not $actual.AreAccessRulesProtected) { throw 'Registry ACL kalıtımı kapatılamadı.' }
+            if (-not $actual.AreAccessRulesProtected) { throw 'Could not turn off registry ACL inheritance.' }
             # Never change saved settings; write the default only when missing.
             if (@($key.GetValueNames()) -notcontains 'Settings') {
                 $key.SetValue('Settings', $TairaDefaultSettings, [Microsoft.Win32.RegistryValueKind]::String)
@@ -217,7 +217,7 @@ function Stop-TairaServiceEntry {
     if ($processId -gt 0) {
         $deadline = [DateTime]::UtcNow.AddSeconds(15)
         while ($null -ne (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
-            if ([DateTime]::UtcNow -ge $deadline) { throw 'Hizmet süreci kapanmadı.' }
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The service process did not exit.' }
             Start-Sleep -Milliseconds 250
         }
     }
@@ -225,7 +225,7 @@ function Stop-TairaServiceEntry {
 
 function Remove-TairaServiceEntry {
     & "$env:SystemRoot\System32\sc.exe" delete $TairaServiceName | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Hizmet kaydı kaldırılamadı.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not remove the service entry.' }
 }
 
 # A loaded WinDivert driver keeps WinDivert64.sys mapped until a restart or
@@ -243,7 +243,7 @@ function Move-TairaDriverFileAside([string]$InstallDir) {
         if (Test-Path -LiteralPath $aside) { continue }
         try { [IO.File]::Move($path, $aside); return } catch { break }
     }
-    throw 'WinDivert64.sys kullanımda ve yana alınamadı. Bilgisayarı yeniden başlatıp tekrar deneyin.'
+    throw 'WinDivert64.sys is in use and could not be set aside. Restart the computer and try again.'
 }
 
 function Invoke-TairaStop([string]$InstallDir) {
@@ -259,7 +259,7 @@ function Invoke-TairaStop([string]$InstallDir) {
 
 function Invoke-TairaInstall([string]$InstallDir) {
     $binary = Join-Path $InstallDir 'taira-service.exe'
-    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'taira-service.exe bulunamadı.' }
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'taira-service.exe was not found.' }
     Assert-TairaRegularPath $binary
     Assert-TairaDriverFiles $InstallDir
     Set-TairaDirectoryAcl $InstallDir
@@ -269,7 +269,7 @@ function Invoke-TairaInstall([string]$InstallDir) {
     $service = Get-TairaServiceInfo
     $created = $false
     if ($null -ne $service) {
-        if ((Get-TairaVerifiedServiceSid $service $InstallDir) -cne $sid) { throw 'Var olan TairaDPI hizmeti başka bir kullanıcıya ait; kurulum durduruldu.' }
+        if ((Get-TairaVerifiedServiceSid $service $InstallDir) -cne $sid) { throw 'The existing TairaDPI service belongs to another user; setup stopped.' }
     } else {
         New-TairaServiceEntry (Get-TairaServiceCommand $InstallDir $sid)
         $created = $true
@@ -283,7 +283,7 @@ function Invoke-TairaInstall([string]$InstallDir) {
         # Remove only a service this run created; an existing one stays.
         if ($created) {
             try { Stop-TairaServiceEntry; Remove-TairaServiceEntry }
-            catch { Write-Host 'UYARI: Yarım kalan hizmet kaydı temizlenemedi. TairaDPI uygulamasını kaldırıp yeniden kurun.' }
+            catch { Write-Host 'WARNING: Could not clean up the incomplete service entry. Uninstall TairaDPI, then install it again.' }
         }
         throw $failure
     }
@@ -303,7 +303,7 @@ function Invoke-TairaUninstall([string]$InstallDir) {
     # The service is already gone here, so a driver file that cannot be moved
     # must not fail the uninstall; the file and folder then stay behind.
     try { Move-TairaDriverFileAside $InstallDir }
-    catch { Write-Host 'UYARI: Kullanımdaki WinDivert64.sys yana alınamadı; dosya ve klasör kalabilir. Bilgisayarı yeniden başlattıktan sonra klasörü elle silebilirsiniz.' }
+    catch { Write-Host 'WARNING: WinDivert64.sys is in use and could not be set aside; the file and folder may remain. You can delete the folder yourself after restarting the computer.' }
 }
 
 function Test-TairaAdministrator {
@@ -313,11 +313,11 @@ function Test-TairaAdministrator {
 
 function Invoke-TairaSetup([string]$Action, [string]$InstallDir) {
     if (@('Stop', 'Install', 'Uninstall') -cnotcontains $Action) {
-        Write-Host "HATA: Bilinmeyen eylem: $Action"
+        Write-Host "ERROR: Unknown action: $Action"
         return 1
     }
     if (-not (Test-TairaAdministrator)) {
-        Write-Host 'HATA: Yönetici izni gerekli.'
+        Write-Host 'ERROR: Administrator rights are required.'
         return 1
     }
     try {
@@ -327,17 +327,17 @@ function Invoke-TairaSetup([string]$Action, [string]$InstallDir) {
         if (Test-Path -LiteralPath $canonical) { Assert-TairaRegularPath $canonical }
         if ($Action -ceq 'Stop') {
             Invoke-TairaStop $canonical
-            Write-Host 'TairaDPI hizmeti dosya değişikliği için hazır.'
+            Write-Host 'The TairaDPI service is ready for the file changes.'
         } elseif ($Action -ceq 'Install') {
             Invoke-TairaInstall $canonical
-            Write-Host 'TairaDPI hizmeti kuruldu ve çalışıyor. DPI motorunu arayüzden başlatın.'
+            Write-Host 'The TairaDPI service is installed and running. Start the DPI engine from the interface.'
         } else {
             Invoke-TairaUninstall $canonical
-            Write-Host 'TairaDPI hizmeti kaldırıldı. Paylaşılan WinDivert sürücü hizmetine dokunulmadı.'
+            Write-Host 'The TairaDPI service was removed. The shared WinDivert driver service was not touched.'
         }
         return 0
     } catch {
-        Write-Host "HATA: $($_.Exception.Message)"
+        Write-Host "ERROR: $($_.Exception.Message)"
         return 1
     }
 }

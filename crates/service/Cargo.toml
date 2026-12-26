@@ -9,7 +9,12 @@ taira-dns = { path = "../dns" }
 taira-engine = { path = "../engine" }
 taira-protocol = { path = "../protocol" }
 tokio.workspace = true
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 serde_json.workspace = true
 windows-service.workspace = true
 windows-sys.workspace = true
 winreg = "0.55"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

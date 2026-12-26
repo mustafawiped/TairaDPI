@@ -9,11 +9,14 @@ mod doh;
 #[cfg(windows)]
 mod flush;
 mod interfaces;
+pub mod lookup;
 pub mod message;
 pub mod packet;
 mod pending;
 pub mod resolver;
 pub mod upstream;
+
+pub use doh::{tls_config, OnBind};
 
 #[cfg(test)]
 mod test_support;
@@ -47,7 +50,7 @@ pub const DNS_FILTER: &str =
 #[cfg(windows)]
 const JOB_QUEUE: usize = 256;
 #[cfg(windows)]
-const THREAD_FAILED: &str = "İş parçacığı başlatılamadı.";
+const THREAD_FAILED: &str = "The thread could not start.";
 
 /// DNS protection while it lives. A capture thread owns the WinDivert handle and a resolver
 /// thread answers its queries; stopping or dropping the guard ends both.
@@ -64,7 +67,7 @@ impl Guard {
     /// `provider`. Then the Windows DNS cache is flushed, so cached names are looked up again.
     pub fn start(directory: &Path, provider: DnsProvider) -> Result<Self, String> {
         let guard = Self::launch(directory, provider)
-            .map_err(|error| format!("DNS koruması başlatılamadı: {error}"))?;
+            .map_err(|error| format!("DNS protection could not start: {error}"))?;
         // A failed flush only leaves the cached names to expire on their own.
         flush_resolver_cache();
         Ok(guard)
@@ -77,7 +80,7 @@ impl Guard {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(|_| "Çözümleyici başlatılamadı.")?;
+            .map_err(|_| "The resolver could not start.")?;
         let ports = LocalPorts::new();
         let resolver = Resolver::new(Network::new(provider, Arc::clone(&ports)));
         let (jobs, job_queue) = tokio::sync::mpsc::channel(JOB_QUEUE);

@@ -1,4 +1,6 @@
 import type { RefObject } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { useText } from './i18n/Language';
 import { Sheet } from './Sheet';
 
 export function SetupSheet({
@@ -8,39 +10,21 @@ export function SetupSheet({
   onClose: () => void;
   fallbackFocus?: RefObject<HTMLElement | null>;
 }) {
+  const text = useText().setup;
   return (
-    <Sheet title="Kurulum" onClose={onClose} fallbackFocus={fallbackFocus}>
-      <p>
-        Arayüz normal kullanıcı olarak çalışır. Paket motorunun Windows hizmeti olarak kurulması
-        için bir kez yönetici yetkisi gerekir.
-      </p>
+    <Sheet title={text.title} onClose={onClose} fallbackFocus={fallbackFocus}>
+      <p>{text.intro}</p>
       <ol className="steps">
-        <li>
-          <strong>Windows paketini çıkart</strong>
-          <p>
-            TairaDPI ZIP paketini kalıcı bir klasöre çıkart. Microsoft WebView2 Runtime gerekir.
-          </p>
-        </li>
-        <li>
-          <strong>Yerel hizmeti kur</strong>
-          <p>
-            Yönetici PowerShell’de, aynı Windows hesabıyla çalıştır. Hizmet kurulur; DPI motoru
-            kapalı kalır.
-          </p>
-          <code>pwsh -File .\install-service.ps1</code>
-        </li>
-        <li>
-          <strong>Arayüzden başlat</strong>
-          <p>TairaDPI.exe’yi normal kullanıcı olarak aç ve logoya tıkla.</p>
-        </li>
+        {text.steps.map((step) => (
+          <li key={step.title}>
+            <strong>{step.title}</strong>
+            <p>{step.text}</p>
+            {step.code && <code>{step.code}</code>}
+          </li>
+        ))}
       </ol>
-      <p className="note">
-        Kaynak koddan kurulum için önce scripts/build.ps1 çalıştır. Ayrıntılar ve kaldırma adımları
-        paketin BASLANGIC.txt dosyasında.
-      </p>
-      <button type="button" className="button" onClick={onClose}>
-        Anladım
-      </button>
+      <p className="note">{text.source}</p>
+      <Button variant="primary" label={text.done} onClick={onClose} />
     </Sheet>
   );
 }

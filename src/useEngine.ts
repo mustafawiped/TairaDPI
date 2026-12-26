@@ -1,14 +1,25 @@
 // @refresh reset
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { call, desktop, errorText, type Settings, type Snapshot } from './bridge';
+import {
+  call,
+  desktop,
+  errorText,
+  type Settings,
+  type Snapshot,
+  type TuningResult,
+} from './bridge';
 
 export type Entry = { id: number; time: Date; message: string; kind: 'info' | 'success' | 'error' };
-export type Pending = 'start' | 'stop' | 'settings' | 'login' | null;
+export type Pending = 'start' | 'stop' | 'settings' | 'login' | 'tune' | null;
+const POLL_MS = 2500;
+// A measurement moves on every second or so.
+const TUNING_POLL_MS = 700;
 const PENDING_BY_COMMAND: Record<string, Exclude<Pending, null>> = {
   start_engine: 'start',
   stop_engine: 'stop',
   save_settings: 'settings',
   set_launch_at_login: 'login',
+  tune_engine: 'tune',
 };
 export function useEngine() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -18,12 +29,15 @@ export function useEngine() {
   const [pending, setPending] = useState<Pending>(null);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [loginKnown, setLoginKnown] = useState(false);
+  // How the measurement seen running in this window ended, until the user closes the message.
+  const [tuningResult, setTuningResult] = useState<TuningResult | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const serial = useRef(0);
   const operation = useRef(false);
   const pollingRequest = useRef(false);
   const generation = useRef(0);
   const lastPhase = useRef<string | null>(null);
+  const tuning = useRef(false);
   const log = useCallback((message: string, kind: Entry['kind'] = 'info') => {
     const entry = { id: ++serial.current, time: new Date(), message, kind };
     setEntries((previous) => [entry, ...previous].slice(0, 50));
@@ -36,13 +50,26 @@ export function useEngine() {
       if (lastPhase.current !== value.phase) {
         const message =
           value.phase === 'running'
-            ? 'DPI motoru çalışıyor.'
+            ? 'The DPI engine is running.'
             : value.phase === 'faulted'
-              ? 'Motor bir hata bildirdi; paket yakalama kapatıldı.'
-              : 'Yerel hizmet bağlı. DPI motoru kapalı.';
+              ? 'The engine reported an error; packet capture was turned off.'
+              : 'The local service is connected. The DPI engine is off.';
         log(message, value.phase === 'faulted' ? 'error' : 'success');
         lastPhase.current = value.phase;
       }
+      const running = value.tuning.state === 'running';
+      if (running && !tuning.current) {
+        setTuningResult(null);
+        log('The method is being tuned to this network.');
+      }
+      // A canceled measurement has no result.
+      if (!running && tuning.current && value.tuning.result) {
+        const { result } = value.tuning;
+        const worked = result === 'selected' || result === 'slow' || result === 'not_blocked';
+        setTuningResult(result);
+        log(worked ? 'Tuning complete.' : 'Tuning found nothing.', worked ? 'success' : 'error');
+      }
+      tuning.current = running;
     },
     [log],
   );
@@ -81,7 +108,9 @@ export function useEngine() {
         await refresh();
       } finally {
         polling = false;
-        if (!cancelled && !document.hidden) timer = setTimeout(poll, 2500);
+        if (!cancelled && !document.hidden) {
+          timer = setTimeout(poll, tuning.current ? TUNING_POLL_MS : POLL_MS);
+        }
       }
     };
     const visible = () => {
@@ -135,6 +164,8 @@ export function useEngine() {
     }
   };
 
+  const dismissTuningResult = useCallback(() => setTuningResult(null), []);
+
   return {
     snapshot,
     connectionError,
@@ -143,21 +174,24 @@ export function useEngine() {
     pending,
     launchAtLogin,
     loginKnown,
+    tuningResult,
     entries,
     refresh,
     toggle: () => act(snapshot?.phase === 'running' ? 'stop_engine' : 'start_engine'),
     configure: (settings: Settings) =>
-      act('save_settings', { settings }, 'Motor ayarları kaydedildi.'),
+      act('save_settings', { settings }, 'The engine settings were saved.'),
+    tune: () => act('tune_engine'),
     setLogin: (enabled: boolean) =>
       act(
         'set_launch_at_login',
         { enabled },
         enabled
-          ? 'Arayüz oturum başlangıcına eklendi.'
-          : 'Arayüz oturum başlangıcından kaldırıldı.',
+          ? 'The interface now starts at sign-in.'
+          : 'The interface no longer starts at sign-in.',
       ),
     clearEntries: () => setEntries([]),
     dismissError: () => setActionError(null),
+    dismissTuningResult,
   };
 }
 export type Engine = ReturnType<typeof useEngine>;

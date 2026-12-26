@@ -1,3 +1,5 @@
+import type { Ref } from 'react';
+import { useText } from './i18n/Language';
 import type { MarkState } from './view';
 
 type Props = {
@@ -6,18 +8,22 @@ type Props = {
   enabled: boolean;
   busy: boolean;
   onToggle: () => void;
+  ref?: Ref<HTMLButtonElement>;
 };
 
-// The four faces carry no fill: the stylesheet colors them by data-state.
-export function PowerMark({ state, checked, enabled, busy, onToggle }: Props) {
+// The light scene draws the logo inside this button. The drawing here shows only without it;
+// its four faces carry no fill, the stylesheet colors them by data-state.
+export function PowerMark({ state, checked, enabled, busy, onToggle, ref }: Props) {
+  const { actions } = useText();
   return (
     <button
+      ref={ref}
       type="button"
       role="switch"
       className="power-mark"
       data-state={state}
       aria-checked={checked}
-      aria-label="DPI aşma"
+      aria-label={actions.toggle}
       aria-disabled={enabled ? undefined : 'true'}
       aria-busy={busy ? 'true' : undefined}
       // A start settles in tens of milliseconds, so a later click of a double-click would send

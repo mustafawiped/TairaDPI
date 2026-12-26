@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tune-engine"
+description = "Enables the tune_engine command without any pre-configured scope."
+commands.allow = ["tune_engine"]
+
+[[permission]]
+identifier = "deny-tune-engine"
+description = "Denies the tune_engine command without any pre-configured scope."
+commands.deny = ["tune_engine"]

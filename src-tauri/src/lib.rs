@@ -1,3 +1,4 @@
+use language::{Language, Tray};
 use taira_protocol::{Command, Settings, Snapshot};
 use tauri::{
     menu::{Menu, MenuItem},
@@ -7,6 +8,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 
+mod language;
 #[cfg(windows)]
 mod privilege;
 
@@ -35,7 +37,7 @@ fn authorize(window: &WebviewWindow) -> Result<(), String> {
     if trusted {
         Ok(())
     } else {
-        Err("Bu pencerenin TairaDPI komutlarına erişim izni yok.".into())
+        Err("This window may not use the TairaDPI commands.".into())
     }
 }
 
@@ -51,7 +53,7 @@ async fn request(command: Command) -> Result<Snapshot, String> {
     #[cfg(not(windows))]
     {
         let _ = command;
-        Err("DPI motoru Windows 10/11 x64 gerektirir.".into())
+        Err("The DPI engine requires Windows 10/11 x64.".into())
     }
 }
 
@@ -71,6 +73,11 @@ async fn stop_engine(window: WebviewWindow) -> Result<Snapshot, String> {
     request(Command::Stop).await
 }
 #[tauri::command]
+async fn tune_engine(window: WebviewWindow) -> Result<Snapshot, String> {
+    authorize(&window)?;
+    request(Command::Tune).await
+}
+#[tauri::command]
 async fn save_settings(window: WebviewWindow, settings: Settings) -> Result<Snapshot, String> {
     authorize(&window)?;
     request(Command::Configure(settings)).await
@@ -80,7 +87,7 @@ async fn get_launch_at_login(app: tauri::AppHandle, window: WebviewWindow) -> Re
     authorize(&window)?;
     app.autolaunch()
         .is_enabled()
-        .map_err(|_| "Oturum başlangıcı ayarı okunamadı.".into())
+        .map_err(|_| "The sign-in setting could not be read.".into())
 }
 #[tauri::command]
 async fn set_launch_at_login(
@@ -95,10 +102,29 @@ async fn set_launch_at_login(
     } else {
         manager.disable()
     }
-    .map_err(|_| "Oturum başlangıcı ayarı kaydedilemedi.")?;
+    .map_err(|_| "The sign-in setting could not be saved.")?;
     manager
         .is_enabled()
-        .map_err(|_| "Oturum başlangıcı ayarı doğrulanamadı.".into())
+        .map_err(|_| "The sign-in setting could not be verified.".into())
+}
+
+#[tauri::command]
+async fn get_language(app: tauri::AppHandle, window: WebviewWindow) -> Result<Language, String> {
+    authorize(&window)?;
+    Ok(Language::load(&app))
+}
+/// Renames the tray menu too, even when the choice cannot be stored.
+#[tauri::command]
+async fn set_language(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    language: Language,
+) -> Result<(), String> {
+    authorize(&window)?;
+    if let Some(tray) = app.try_state::<Tray>() {
+        let _ = tray.translate(language);
+    }
+    language.save(&app)
 }
 
 pub fn run() {
@@ -106,7 +132,7 @@ pub fn run() {
     // Only the separately installed packet service needs elevated privileges.
     #[cfg(windows)]
     if let Err(message) = privilege::require_standard_user() {
-        privilege::show_startup_error(message);
+        privilege::show_startup_error(message(Language::of_windows().texts()));
         return;
     }
 
@@ -123,9 +149,12 @@ pub fn run() {
             get_snapshot,
             start_engine,
             stop_engine,
+            tune_engine,
             save_settings,
             get_launch_at_login,
-            set_launch_at_login
+            set_launch_at_login,
+            get_language,
+            set_language
         ])
         .setup(|app| {
             let background = std::env::args().any(|argument| argument == "--background");
@@ -135,7 +164,7 @@ pub fn run() {
                 .windows
                 .iter()
                 .find(|window| window.label == "main")
-                .ok_or("Ana pencere yapılandırması eksik")?;
+                .ok_or("The main window is not configured")?;
             WebviewWindowBuilder::from_config(app, config)?
                 .visible(!background)
                 .incognito(true)
@@ -145,22 +174,17 @@ pub fn run() {
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_download(|_, _| false)
                 .build()?;
-            let open = MenuItem::with_id(app, "open", "TairaDPI'yi aç", true, None::<&str>)?;
-            let quit = MenuItem::with_id(
-                app,
-                "quit",
-                "Arayüzden çık (motor çalışmaya devam eder)",
-                true,
-                None::<&str>,
-            )?;
+            let texts = Language::load(app.handle()).texts();
+            let open = MenuItem::with_id(app, "open", texts.open, true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", texts.quit, true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
             let icon = app
                 .default_window_icon()
-                .ok_or("Uygulama simgesi eksik")?
+                .ok_or("The application icon is missing")?
                 .clone();
-            TrayIconBuilder::new()
+            let icon = TrayIconBuilder::new()
                 .icon(icon)
-                .tooltip("TairaDPI — durumu görmek için açın")
+                .tooltip(texts.tooltip)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -181,6 +205,7 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            app.manage(Tray { icon, open, quit });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -193,7 +218,8 @@ pub fn run() {
         .run(tauri::generate_context!());
     if let Err(error) = result {
         let message = format!(
-            "TairaDPI masaüstü uygulaması başlatılamadı. Windows 10/11 x64 ve WebView2 Runtime gereklidir.\n\n{error}"
+            "{}\n\n{error}",
+            Language::of_windows().texts().startup_failed
         );
         #[cfg(windows)]
         privilege::show_startup_error(&message);

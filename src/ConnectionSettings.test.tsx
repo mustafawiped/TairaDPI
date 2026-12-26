@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConnectionSettings } from './ConnectionSettings';
 import type { Profile, Settings } from './bridge';
@@ -17,60 +17,85 @@ const settings: Settings = {
   dns: 'cloudflare',
 };
 
+const isLocked = (control: Element) => control.getAttribute('aria-disabled') === 'true';
+const idle = { tuning: false, onTune: () => {} };
+
 describe('connection settings', () => {
   it('changes method and DNS provider', () => {
     const onChange = vi.fn();
     const { rerender } = render(
-      <ConnectionSettings settings={settings} disabled={false} onChange={onChange} />,
+      <ConnectionSettings settings={settings} disabled={false} {...idle} onChange={onChange} />,
     );
-    expect(screen.getByRole('button', { name: 'Otomatik' }).getAttribute('aria-pressed')).toBe(
+    expect(screen.getByRole('radio', { name: 'Automatic' }).getAttribute('aria-checked')).toBe(
       'true',
     );
-    expect(screen.getByRole('button', { name: 'Elle' }).getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(screen.getByRole('button', { name: 'Elle' }));
+    expect(screen.getByRole('radio', { name: 'Manual' }).getAttribute('aria-checked')).toBe(
+      'false',
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'Manual' }));
     expect(onChange).toHaveBeenLastCalledWith({ ...settings, method: 'manual' });
-    const select = screen.getByRole('combobox', { name: 'DNS koruması' });
-    fireEvent.change(select, { target: { value: 'quad9' } });
+    const dns = screen.getByRole('radiogroup', { name: 'DNS protection' });
+    fireEvent.click(within(dns).getByRole('radio', { name: 'Quad9' }));
     expect(onChange).toHaveBeenLastCalledWith({ ...settings, dns: 'quad9' });
-    fireEvent.change(select, { target: { value: 'off' } });
+    fireEvent.click(within(dns).getByRole('radio', { name: 'Off' }));
     expect(onChange).toHaveBeenLastCalledWith({ ...settings, dns: 'off' });
     expect(
-      screen.getByText('Açıkken Pi-hole veya NextDNS gibi DNS ayarların atlanır.'),
+      screen.getByText('While on, DNS setups such as Pi-hole or NextDNS are bypassed.'),
     ).toBeTruthy();
     rerender(
       <ConnectionSettings
         settings={{ ...settings, dns: 'off' }}
         disabled={false}
+        {...idle}
         onChange={onChange}
       />,
     );
     expect(
-      screen.getByText('Sorgular ağının DNS’ine gider; zehirli yanıtlar düzeltilmez.'),
+      screen.getByText('Queries go to your network’s DNS; poisoned answers are not corrected.'),
     ).toBeTruthy();
   });
 
   it('does not save when the selected method is clicked again', () => {
     const onChange = vi.fn();
     const { rerender } = render(
-      <ConnectionSettings settings={settings} disabled={false} onChange={onChange} />,
+      <ConnectionSettings settings={settings} disabled={false} {...idle} onChange={onChange} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Otomatik' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Automatic' }));
     expect(onChange).not.toHaveBeenCalled();
 
     const manual = { ...settings, method: 'manual' as const };
-    rerender(<ConnectionSettings settings={manual} disabled={false} onChange={onChange} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Elle' }));
+    rerender(
+      <ConnectionSettings settings={manual} disabled={false} {...idle} onChange={onChange} />,
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'Manual' }));
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Otomatik' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Automatic' }));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenLastCalledWith(settings);
   });
 
   it.each([null, settings])('disables every control while unavailable (%s)', (value) => {
     const onChange = vi.fn();
-    render(<ConnectionSettings settings={value} disabled onChange={onChange} />);
-    expect(screen.getByRole('button', { name: 'Otomatik' }).matches(':disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Elle' }).matches(':disabled')).toBe(true);
-    expect(screen.getByRole('combobox', { name: 'DNS koruması' }).matches(':disabled')).toBe(true);
+    render(<ConnectionSettings settings={value} disabled {...idle} onChange={onChange} />);
+    expect(isLocked(screen.getByRole('radio', { name: 'Automatic' }))).toBe(true);
+    expect(isLocked(screen.getByRole('radio', { name: 'Manual' }))).toBe(true);
+    expect(isLocked(screen.getByRole('radio', { name: 'Quad9' }))).toBe(true);
+  });
+
+  it('offers to measure the network again only for the Otomatik method', () => {
+    const onTune = vi.fn();
+    const props = { disabled: false, onChange: vi.fn(), onTune };
+    const { rerender } = render(
+      <ConnectionSettings settings={settings} tuning={false} {...props} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reconfigure' }));
+    expect(onTune).toHaveBeenCalledTimes(1);
+
+    rerender(<ConnectionSettings settings={settings} tuning {...props} />);
+    expect(isLocked(screen.getByRole('button', { name: 'Reconfiguring' }))).toBe(true);
+
+    const manual = { ...settings, method: 'manual' as const };
+    rerender(<ConnectionSettings settings={manual} tuning={false} {...props} />);
+    expect(screen.queryByRole('button', { name: 'Reconfigure' })).toBeNull();
   });
 });

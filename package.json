@@ -4,6 +4,7 @@
   "version": "0.4.0",
   "type": "module",
   "scripts": {
+    "theme": "astryx theme build ./src/themes/taira.theme.ts",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
@@ -16,11 +17,14 @@
     "format": "prettier --write src vite.config.ts src-tauri/*.json src-tauri/capabilities/*.json"
   },
   "dependencies": {
+    "@astryxdesign/core": "0.7.23",
+    "@stylexjs/stylex": "0.19.2",
     "@tauri-apps/api": "^2.10.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "0.7.23",
     "@tauri-apps/cli": "2.11.4",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.2.14",

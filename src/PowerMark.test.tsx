@@ -5,7 +5,7 @@ import { PowerMark } from './PowerMark';
 function renderMark() {
   const onToggle = vi.fn();
   render(<PowerMark state="off" checked={false} enabled busy={false} onToggle={onToggle} />);
-  return { mark: screen.getByRole('switch', { name: 'DPI aşma' }), onToggle };
+  return { mark: screen.getByRole('switch', { name: 'DPI bypass' }), onToggle };
 }
 
 describe('PowerMark', () => {

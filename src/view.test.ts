@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { en } from './i18n/en';
+import { tr } from './i18n/tr';
 import type { Snapshot } from './bridge';
 import { uptimeText, view, type ViewInput } from './view';
 
@@ -24,6 +26,7 @@ function snap(phase: Snapshot['phase'], overrides: Partial<Snapshot> = {}): Snap
     settings: { autoConnect: false, method: 'auto', manual: profile, dns: 'cloudflare' },
     profile,
     dns: { state: 'protected', answered: 0, fallback: 0, passed: 0 },
+    tuning: { state: 'ready', step: 0, steps: 7, result: null },
     driverReady: true,
     message: null,
     ...overrides,
@@ -47,22 +50,22 @@ const values = (v: ReturnType<typeof view>) => v.rows.map((row) => row.value);
 describe('view', () => {
   it('shows the preview outside the desktop app', () => {
     const v = view(input(null, { desktop: false }));
-    expect(v.word).toBe('Önizleme');
-    expect(v.detail).toBe('Motor denetimi TairaDPI.exe içinde çalışır.');
+    expect(v.word).toBe('Preview');
+    expect(v.detail).toBe('The engine is controlled inside TairaDPI.exe.');
     expect(v.mark).toBe('off');
     expect(v.enabled).toBe(false);
     expect(values(v)).toEqual(['—', '—', '—']);
     expect(v.notice).toEqual({
-      text: 'Geliştirme görünümü.',
+      text: 'Development view.',
       tone: 'hint',
-      action: { label: 'Kurulum rehberi', kind: 'setup' },
+      action: { label: 'Setup guide', kind: 'setup' },
     });
   });
 
   it('waits for the first status', () => {
     const v = view(input(null));
-    expect(v.word).toBe('Bağlanıyor');
-    expect(v.detail).toBe('Yerel hizmet aranıyor.');
+    expect(v.word).toBe('Connecting');
+    expect(v.detail).toBe('Looking for the local service.');
     expect(v.mark).toBe('off');
     expect(values(v)).toEqual(['—', '—', '—']);
     expect(v.rows.every((row) => row.tone === 'plain')).toBe(true);
@@ -71,72 +74,72 @@ describe('view', () => {
   });
 
   it('explains a missing service', () => {
-    const v = view(input(null, { connectionError: 'TairaDPI hizmeti kurulu değil.' }));
-    expect(v.word).toBe('Hizmet yok');
-    expect(v.detail).toBe('TairaDPI hizmeti kurulu değil.');
+    const v = view(input(null, { connectionError: 'The TairaDPI service is not installed.' }));
+    expect(v.word).toBe('No service');
+    expect(v.detail).toBe('The TairaDPI service is not installed.');
     expect(v.mark).toBe('problem');
     expect(v.enabled).toBe(false);
     expect(v.notice).toEqual({
-      text: 'TairaDPI’ın çalışması için yerel hizmet gerekir.',
+      text: 'TairaDPI needs its local service to work.',
       tone: 'warn',
-      action: { label: 'Kurulum rehberi', kind: 'setup' },
+      action: { label: 'Setup guide', kind: 'setup' },
     });
   });
 
   it('offers start when stopped', () => {
     const v = view(input(snap('stopped')));
-    expect(v.word).toBe('Kapalı');
-    expect(v.detail).toBe('Açmak için işarete tıkla.');
+    expect(v.word).toBe('Off');
+    expect(v.detail).toBe('Click the mark to turn it on.');
     expect(v.mark).toBe('off');
     expect(v.enabled).toBe(true);
     expect(v.checked).toBe(false);
-    expect(values(v)).toEqual(['Kapalı', 'Kapalı', 'Otomatik']);
+    expect(values(v)).toEqual(['Off', 'Off', 'Automatic']);
     expect(v.notice).toBeNull();
   });
 
   it('blocks start without the driver', () => {
     const v = view(input(snap('stopped', { driverReady: false })));
-    expect(v.word).toBe('Kapalı');
-    expect(v.detail).toBe('Sürücü dosyaları doğrulanamadı.');
+    expect(v.word).toBe('Off');
+    expect(v.detail).toBe('The driver files could not be verified.');
     expect(v.mark).toBe('problem');
     expect(v.enabled).toBe(false);
-    expect(v.notice?.text).toBe('Hizmeti yeniden kurman gerekebilir.');
+    expect(v.notice?.text).toBe('You may need to reinstall the service.');
     expect(v.notice?.action?.kind).toBe('setup');
   });
 
   it('shows transitional words only for start and stop', () => {
     const starting = view(input(snap('stopped'), { pending: 'start' }));
-    expect(starting.word).toBe('Açılıyor');
-    expect(starting.detail).toBe('Birkaç saniye sürer.');
+    expect(starting.word).toBe('Starting');
+    expect(starting.detail).toBe('This takes a few seconds.');
     expect(starting.busy).toBe(true);
     expect(starting.enabled).toBe(false);
     expect(starting.mark).toBe('busy');
-    expect(starting.rows[0].value).toBe('Açılıyor');
+    expect(starting.rows[0].value).toBe('Starting');
 
     const stopping = view(input(snap('running'), { pending: 'stop' }));
-    expect(stopping.word).toBe('Kapanıyor');
+    expect(stopping.word).toBe('Stopping');
     expect(stopping.checked).toBe(true);
     expect(stopping.busy).toBe(true);
     expect(stopping.enabled).toBe(false);
     expect(stopping.mark).toBe('busy');
 
     const saving = view(input(snap('stopped'), { pending: 'settings' }));
-    expect(saving.word).toBe('Kapalı');
+    expect(saving.word).toBe('Off');
     expect(saving.busy).toBe(false);
     expect(saving.enabled).toBe(false);
   });
 
   it('describes a running engine', () => {
     const v = view(input(snap('running', { uptimeSeconds: 5040 })));
-    expect(v.word).toBe('Açık');
-    expect(v.detail).toBe('1 sa 24 dk’dır çalışıyor');
+    expect(v.word).toBe('On');
+    expect(v.detail).toBe('On for 1 h 24 min');
     expect(v.mark).toBe('on');
     expect(v.checked).toBe(true);
     expect(v.enabled).toBe(true);
     expect(v.rows).toEqual([
-      { label: 'Engel aşma', value: 'Çalışıyor', tone: 'good' },
-      { label: 'DNS koruması', value: 'Cloudflare ile', tone: 'good' },
-      { label: 'Yöntem', value: 'Otomatik', tone: 'plain' },
+      { label: 'Bypass', value: 'Running', tone: 'good' },
+      { label: 'DNS protection', value: 'Via Cloudflare', tone: 'good' },
+      { label: 'Method', value: 'Automatic', tone: 'plain' },
     ]);
     expect(v.notice).toBeNull();
   });
@@ -144,27 +147,31 @@ describe('view', () => {
   it.each([
     [
       'fallback',
-      'Yedek yolda',
+      'On fallback',
       'warn',
-      { text: 'Cloudflare şifresiz UDP ile soruluyor.', tone: 'warn', action: null },
+      { text: 'Cloudflare is asked over unencrypted UDP.', tone: 'warn', action: null },
     ],
     [
       'unprotected',
-      'Korumasız',
+      'Unprotected',
       'warn',
-      { text: 'Cloudflare yanıt vermiyor; ağının DNS’i kullanılıyor.', tone: 'warn', action: null },
+      {
+        text: 'Cloudflare is not answering; your network’s DNS is in use.',
+        tone: 'warn',
+        action: null,
+      },
     ],
     [
       'faulted',
-      'Başlamadı',
+      'Did not start',
       'warn',
       {
-        text: 'DNS koruması başlatılamadı.',
+        text: 'DNS protection could not start.',
         tone: 'warn',
-        action: { label: 'Ayarlar', kind: 'settings' },
+        action: { label: 'Settings', kind: 'settings' },
       },
     ],
-    ['off', 'Kapalı', 'plain', null],
+    ['off', 'Off', 'plain', null],
   ] as const)('maps running DNS state %s', (state, value, tone, notice) => {
     const v = view(
       input(
@@ -174,45 +181,45 @@ describe('view', () => {
         }),
       ),
     );
-    expect(v.rows[1]).toEqual({ label: 'DNS koruması', value, tone });
+    expect(v.rows[1]).toEqual({ label: 'DNS protection', value, tone });
     expect(v.notice).toEqual(notice);
   });
 
   it('shows DNS as off when the setting is off', () => {
     const base = snap('running', { uptimeSeconds: 10 });
     const v = view(input({ ...base, settings: { ...base.settings, dns: 'off' } }));
-    expect(v.rows[1]).toEqual({ label: 'DNS koruması', value: 'Kapalı', tone: 'plain' });
+    expect(v.rows[1]).toEqual({ label: 'DNS protection', value: 'Off', tone: 'plain' });
     expect(v.notice).toBeNull();
   });
 
   it('offers restart after a fault', () => {
     const v = view(input(snap('faulted', { message: 'Paket yakalama durdu.' })));
-    expect(v.word).toBe('Hata');
-    expect(v.detail).toBe('Motor durdu; paket yakalama kapalı.');
+    expect(v.word).toBe('Error');
+    expect(v.detail).toBe('The engine stopped; packet capture is off.');
     expect(v.mark).toBe('problem');
     expect(v.enabled).toBe(true);
     expect(v.notice).toEqual({
       text: 'Paket yakalama durdu.',
       tone: 'warn',
-      action: { label: 'Yeniden başlat', kind: 'restart' },
+      action: { label: 'Restart', kind: 'restart' },
     });
-    expect(view(input(snap('faulted'))).notice?.text).toBe('Motor bir hata bildirdi.');
+    expect(view(input(snap('faulted'))).notice?.text).toBe('The engine reported an error.');
   });
 
   it('puts an action error first', () => {
-    const v = view(input(snap('faulted'), { actionError: 'Hizmet yanıtı zaman aşımına uğradı.' }));
+    const v = view(input(snap('faulted'), { actionError: 'The service did not answer in time.' }));
     expect(v.notice).toEqual({
-      text: 'Hizmet yanıtı zaman aşımına uğradı.',
+      text: 'The service did not answer in time.',
       tone: 'warn',
-      action: { label: 'Kapat', kind: 'dismissError' },
+      action: { label: 'Close', kind: 'dismissError' },
     });
   });
 
   it('shows the Discord hint for the first five minutes until dismissed', () => {
     expect(view(input(snap('running', { uptimeSeconds: 299 }))).notice).toEqual({
-      text: 'Discord açıksa kapatıp yeniden aç.',
+      text: 'If Discord is open, close and reopen it.',
       tone: 'hint',
-      action: { label: 'Tamam', kind: 'dismissHint' },
+      action: { label: 'OK', kind: 'dismissHint' },
     });
     expect(view(input(snap('running', { uptimeSeconds: 300 }))).notice).toBeNull();
     expect(
@@ -231,18 +238,59 @@ describe('view', () => {
   it('names the manual method', () => {
     const base = snap('stopped');
     const v = view(input({ ...base, settings: { ...base.settings, method: 'manual' } }));
-    expect(v.rows[2].value).toBe('Elle');
+    expect(v.rows[2].value).toBe('Manual');
   });
 });
 
 describe('uptimeText', () => {
   it.each([
-    [59, 'Az önce açıldı'],
-    [60, '1 dk’dır çalışıyor'],
-    [3599, '59 dk’dır çalışıyor'],
-    [3600, '1 sa 0 dk’dır çalışıyor'],
-    [5040, '1 sa 24 dk’dır çalışıyor'],
+    [59, 'Just turned on'],
+    [60, 'On for 1 min'],
+    [3599, 'On for 59 min'],
+    [3600, 'On for 1 h 0 min'],
+    [5040, 'On for 1 h 24 min'],
   ])('formats %i seconds of uptime', (seconds, text) => {
-    expect(uptimeText(seconds)).toBe(text);
+    expect(uptimeText(seconds, en)).toBe(text);
+  });
+
+  it('follows a measurement and lets it be stopped', () => {
+    const tuning = { state: 'running', step: 0, steps: 7, result: null } as const;
+    const measuring = view(input(snap('running', { tuning })));
+    expect(measuring.word).toBe('Tuning');
+    expect(measuring.detail).toBe('Measuring your network; 30 s at most.');
+    expect(measuring.mark).toBe('busy');
+    expect(measuring.enabled).toBe(true);
+    // No advice to restart Discord while the method is still open.
+    expect(measuring.notice).toBeNull();
+    const trying = view(input(snap('running', { tuning: { ...tuning, step: 3 } })));
+    expect(trying.detail).toBe('Trying method 3 of 7.');
+  });
+
+  it('offers a measurement when the engine runs without one', () => {
+    const tuning = { state: 'needed', step: 0, steps: 7, result: null } as const;
+    const snapshot = snap('running', { tuning });
+    expect(view(input(snapshot)).notice).toEqual({
+      text: 'The method is not tuned to this network.',
+      tone: 'hint',
+      action: { label: 'Tune', kind: 'tune' },
+    });
+    const manual = { ...snapshot, settings: { ...snapshot.settings, method: 'manual' as const } };
+    expect(view(input(manual)).notice?.action?.kind).toBe('dismissHint');
+    expect(view(input(snap('stopped', { tuning }))).notice).toBeNull();
+  });
+});
+
+describe('in Turkish', () => {
+  it('translates its own words and the messages of the service', () => {
+    const missing = view(
+      input(null, { connectionError: 'The TairaDPI service is not installed.' }),
+      tr,
+    );
+    expect(missing.word).toBe('Hizmet yok');
+    expect(missing.detail).toBe('TairaDPI hizmeti kurulu değil.');
+    expect(missing.notice?.action?.label).toBe('Kurulum rehberi');
+    expect(view(input(snap('running', { uptimeSeconds: 5040 })), tr).detail).toBe(
+      '1 sa 24 dk’dır çalışıyor',
+    );
   });
 });

@@ -32,6 +32,7 @@ function snapshot(phase: Snapshot['phase']): Snapshot {
     settings: { autoConnect: false, method: 'auto', manual: profile, dns: 'cloudflare' },
     profile,
     dns: { state: 'protected', answered: 0, fallback: 0, passed: 0 },
+    tuning: { state: 'ready', step: 0, steps: 7, result: null },
     driverReady: true,
     message: null,
   };

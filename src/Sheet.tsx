@@ -7,6 +7,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { useText } from './i18n/Language';
 import { Icon } from './Icons';
 
 export function Sheet({
@@ -14,6 +16,7 @@ export function Sheet({
   onClose,
   fallbackFocus,
   onFocus,
+  status,
   children,
 }: {
   title: string;
@@ -22,9 +25,12 @@ export function Sheet({
   fallbackFocus?: RefObject<HTMLElement | null>;
   // Runs whenever focus moves to the sheet or to anything inside it.
   onFocus?: FocusEventHandler<HTMLElement>;
+  // Stays between the header and the scrolling part.
+  status?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
+  const { actions } = useText();
   const dialog = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   // Captured during the first render, before the sheet's own autofocus can move focus.
@@ -63,19 +69,19 @@ export function Sheet({
       onFocus={onFocus}
     >
       <header className="sheet-head">
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Geri"
+        <IconButton
+          variant="ghost"
+          size="lg"
+          label={actions.back}
+          icon={<Icon name="back" />}
           ref={back}
           onClick={onClose}
-        >
-          <Icon name="back" />
-        </button>
+        />
         <h2 className="sheet-title" id={id}>
           {title}
         </h2>
       </header>
+      {status}
       <div className="sheet-body">{children}</div>
     </section>
   );

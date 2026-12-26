@@ -3551,11 +3551,13 @@ dependencies = [
 name = "taira-service"
 version = "0.4.0"
 dependencies = [
+ "rustls",
  "serde_json",
  "taira-dns",
  "taira-engine",
  "taira-protocol",
  "tokio",
+ "tokio-rustls",
  "windows-service",
  "windows-sys 0.61.2",
  "winreg 0.55.0",
@@ -3566,6 +3568,7 @@ name = "tairadpi"
 version = "0.4.0"
 dependencies = [
  "serde",
+ "serde_json",
  "taira-protocol",
  "tauri",
  "tauri-build",

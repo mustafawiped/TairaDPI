@@ -1,58 +1,68 @@
 # TairaDPI
 
-Windows 10/11 x64 için yerel bir DPI aşma aracı. İnternet sağlayıcısının derin paket incelemesiyle (DPI) uyguladığı engellere karşı TLS bağlantısının ilk paketini böler, DNS sorgularını şifreli DoH ile çözer. Sürüm: **0.4.0 alfa**.
+**English** · [Türkçe](README.tr.md)
 
-**Bu bir VPN değildir.** IP adresinizi gizlemez, trafiği tünellemez. Sonuç internet sağlayıcınıza ve ağ yolunuza bağlıdır; bir sitenin açılması garanti edilmez.
+A local DPI bypass tool for Windows 10/11 x64. Some internet providers block sites with deep packet inspection (DPI). TairaDPI splits the first packet of a TLS connection so that such filters do not recognize it, and resolves DNS queries over encrypted DoH. Version: **0.4.0 alpha**.
 
-[GoodbyeDPI-Turkey](https://github.com/cagritaskn/GoodbyeDPI-Turkey) referans alınarak sıfırdan yazıldı; onun kodu ya da çalıştırılabilir dosyası kullanılmadı ([araştırma notu](docs/GOODBYEDPI-RESEARCH.md)). Paket yakalama için resmî [WinDivert 2.2.2](https://reqrypt.org/windivert-doc.html) sürücüsü kullanılır.
+<p align="center">
+  <a href="docs/media/demo.mp4"><img src="docs/media/demo.webp" width="840" alt="A short demo of TairaDPI: one click, the network being measured, the bypass turned on, and the language switch"></a>
+</p>
+<p align="center"><sub>The real interface, recorded with a simulated service. <a href="docs/media/demo.mp4">Open as MP4</a>.</sub></p>
 
-## Kurulum
+**This is not a VPN.** It does not hide your IP address or tunnel your traffic. The result depends on your internet provider and network path; no site is guaranteed to open.
 
-1. [Releases](../../releases/latest) sayfasından `TairaDPI_0.4.0_x64-setup.exe` dosyasını indirin.
-2. Dosya kod imzalı değildir. SmartScreen uyarırsa **Ek bilgi**, ardından **Yine de çalıştır** seçin.
-3. Yönetici izni verin. Kurulum klasörü `C:\Program Files\TairaDPI` olarak sabittir.
-4. Kurulum bitince TairaDPI açılır. Güç düğmesine basın.
+Written from scratch with [GoodbyeDPI-Turkey](https://github.com/cagritaskn/GoodbyeDPI-Turkey) as a reference; none of its code or executables is used ([research note](docs/GOODBYEDPI-RESEARCH.md)). Packets are captured with the official [WinDivert 2.2.2](https://reqrypt.org/windivert-doc.html) driver.
 
-Microsoft Defender, WinDivert sürücüsü nedeniyle uyarabilir; izin verip vermemek sizin kararınızdır. Antivirüs ya da sürücü imzası korumalarını kapatmayın. WebView2 Runtime eksikse kurulum onu Microsoft'tan indirir. Betikle kurulmuş eski bir sürümün üzerine kurulum yapılabilir; ayarlar korunur. Microsoft Entra ID (iş veya okul hesabı) ile açılan Windows oturumları desteklenmez. İndirdiğiniz dosyayı sürüm sayfasındaki `SHA256SUMS.txt` ile karşılaştırabilirsiniz.
+## Install
 
-## Özellikler
+1. Download `TairaDPI_0.4.0_x64-setup.exe` from [Releases](../../releases/latest).
+2. The file is not code signed. If SmartScreen warns you, choose **More info**, then **Run anyway**.
+3. Approve the administrator prompt. The folder is always `C:\Program Files\TairaDPI`.
+4. TairaDPI opens when the installer finishes. Click the logo to turn it on.
 
-- **Otomatik yöntem:** varsayılan bölme ayarı. Gerekirse Ayarlar'da **Elle** seçilip bölme konumu (TLS kaydı 1, TLS kaydı 2, SNI) ve sıra (normal, ters) değiştirilir. Gelişmiş seçenekler (TCP yeniden birleştirme, sahte paket, TTL) varsayılan kapalıdır.
-- **DNS koruması:** sistem DNS ayarı değişmez; giden UDP/53 sorguları DoH ile çözülür. Cloudflare varsayılandır, Quad9 ve Google seçilebilir. Yerel adlar ve VPN arayüzleri dışarıda kalır.
-- **Sade arayüz:** 360 × 600 pencere, tek güç düğmesi ve durum listesi. Pencere kapatılınca sistem tepsisine küçülür; tepsiden çıkmak motoru durdurmaz.
-- **Ayrı başlangıç ayarları:** motor Windows açılışında, arayüz oturum açılışında başlatılabilir.
-- **Gizlilik:** trafik günlüğü, telemetri, hesap ve reklam yok. Paketler yalnız bellekte işlenir. Sistemin DNS, proxy, güvenlik duvarı ve sertifika ayarlarına dokunulmaz.
+Microsoft Defender may warn about the WinDivert driver; whether to allow it is your decision. Do not turn off antivirus or driver signature protection. If WebView2 Runtime is missing, the installer downloads it from Microsoft. You can install over an older version that was set up with the script; settings are kept. Windows sessions signed in with Microsoft Entra ID (work or school accounts) are not supported. You can compare your download with `SHA256SUMS.txt` on the release page.
 
-## Bilinen sınırlar
+## Features
 
-- QUIC/HTTP3 ve düz HTTP/80 trafiği işlenmez.
-- DNS koruması TCP/53 sorgularını kapsamaz. Koruma açıkken Pi-hole veya NextDNS gibi filtreleyici çözümleyiciler atlanır; bunları kullanmak için DNS korumasını kapatın.
-- Alan adı ya da uygulama seçimi yoktur; uygun bütün giden TCP/443 bağlantıları işlenir.
-- Kod imzası, SBOM ve bağımsız güvenlik incelemesi henüz yok.
-- "Motor çalışıyor" yalnız motorun durumunu gösterir; bir sitenin açıldığını doğrulamaz.
+- **Automatic method:** on the first click TairaDPI tunes itself to your computer and network. It tries seven methods from the lightest to the heaviest, saves the first one that works and uses it from then on. This takes 30 seconds at most. If the bypass stops working on another network, **Reconfigure** in Settings measures again. You can also choose **Manual** and set the split position (TLS header 1 byte, TLS header 2 bytes, SNI) and the order (normal, reverse). Advanced options (TCP reassembly, fake packets, TTL) are off by default.
+- **DNS protection:** your system DNS setting does not change; outgoing UDP/53 queries are resolved over DoH. Cloudflare is the default, Quad9 and Google are available. Local names and VPN interfaces are left alone.
+- **Simple interface:** a 360 × 600 window with one power button. A light prism shows the connection live; without a graphics card you get a plain logo. Closing the window sends it to the tray, and quitting from the tray does not stop the engine.
+- **Two languages:** the interface opens in Turkish on a Turkish Windows and in English on any other; switch in Settings > **Language**.
+- **Separate startup settings:** the engine can start with Windows, the interface at sign-in.
+- **Privacy:** no traffic log, telemetry, account or ads. Packets are processed in memory only. Tuning opens short TLS connections only to fixed sites (`www.cloudflare.com`, `discord.com`, `gateway.discord.gg`, `updates.discord.com`, `cdn.discordapp.com`, `www.roblox.com`); their addresses are looked up over DoH, and no request or personal data is sent to them. The system's DNS, proxy, firewall and certificate settings are not touched.
 
-## Kaldırma
+## Known limits
 
-**Ayarlar > Uygulamalar > Yüklü uygulamalar > TairaDPI > Kaldır**. Kaldırıcı hizmeti, ayarları ve uygulama dosyalarını siler; başka uygulamaların da kullanabildiği WinDivert sürücü hizmetine dokunmaz. Motor o açılışta çalıştıysa sürücü dosyasının kenara alınan kopyası ve klasör bir sonraki yeniden başlatmada silinir.
+- The automatic method measures with Discord and Roblox. Where other sites are blocked but these are not, it may find nothing to fix; try the **Manual** method there.
+- QUIC/HTTP3 and plain HTTP/80 traffic is not processed.
+- DNS protection does not cover TCP/53 queries. While it is on, filtering resolvers such as Pi-hole or NextDNS are bypassed; turn it off to use them.
+- You cannot choose domains or apps; every eligible outgoing TCP/443 connection is processed.
+- There is no code signature, SBOM or independent security review yet.
+- "Running" describes only the engine; it does not confirm that a site opens.
+- Tuning does not notice a network change by itself, and it measures TLS connections over IPv4 only. An engine that starts with Windows does not measure; if it has not been tuned yet, the main screen offers **Tune**.
 
-## Kaynaktan derleme
+## Uninstall
 
-Gereksinimler: Windows 10/11 x64, WebView2 Runtime, Node.js 22.12+, Rust MSVC stable, Visual Studio C++ Build Tools ve Windows SDK, PowerShell 7.2+. Proje klasöründe normal kullanıcı PowerShell'i:
+**Settings > Apps > Installed apps > TairaDPI > Uninstall**. The uninstaller removes the service, its settings and the application files. It leaves the WinDivert driver service, which other applications may use. If the engine ran since the last restart, the set-aside copy of the driver file and the folder are deleted at the next restart.
+
+## Build from source
+
+You need Windows 10/11 x64, WebView2 Runtime, Node.js 22.12+, Rust MSVC stable, Visual Studio C++ Build Tools with the Windows SDK, and PowerShell 7.2+. In the project folder, in a standard user's PowerShell:
 
 ```powershell
 npm ci
 pwsh -File .\scripts\build.ps1
 ```
 
-Çıktılar `.artifacts/` klasörüne yazılır: kurulum dosyası, elle kurulum ZIP'i ve `SHA256SUMS.txt`. Betikle kurulum (`scripts/install-service.ps1`), eski sürümden güncelleme ve kaldırma adımları ZIP'teki `BASLANGIC.txt` dosyasındadır. Geliştirme için `npm run dev` yalnız tarayıcı önizlemesi açar; `pwsh -File .\scripts\dev.ps1` Tauri arayüzünü açar ve kurulu bir hizmet ister. Test komutları: [docs/VALIDATION.md](docs/VALIDATION.md).
+The output goes to `.artifacts/`: the installer, a ZIP for manual installation and `SHA256SUMS.txt`. `GETTING-STARTED.txt` in the ZIP explains installing with the script (`scripts/install-service.ps1`), updating an older version and uninstalling. For development, `npm run dev` opens only a browser preview; `pwsh -File .\scripts\dev.ps1` opens the Tauri interface and needs an installed service. `npm run build` and then `node scripts/record-demo.mjs` records the demo above again. Test commands: [docs/VALIDATION.md](docs/VALIDATION.md).
 
-## Belgeler
+## Documentation
 
-- [Mimari](docs/ARCHITECTURE.md) ve [hizmet güvenliği](docs/SERVICE-SECURITY.md)
-- [Gelişmiş motor](docs/ADVANCED-ENGINE.md) ve [motor ölçümü](docs/ENGINE-PERFORMANCE.md)
-- [Doğrulama](docs/VALIDATION.md) ve [0.4 canlı deneme raporu](docs/LIVE-TEST-0.4.md)
-- [Arayüz tasarımı](docs/INTERFACE-DESIGN.md)
+- [Architecture](docs/ARCHITECTURE.md) and [service security](docs/SERVICE-SECURITY.md)
+- [Advanced engine](docs/ADVANCED-ENGINE.md) and [engine measurements](docs/ENGINE-PERFORMANCE.md)
+- [Validation](docs/VALIDATION.md) and the [0.4 live test report](docs/LIVE-TEST-0.4.md)
+- [Interface design](docs/INTERFACE-DESIGN.md)
 
-## Lisans
+## License
 
-TairaDPI MIT lisanslıdır. WinDivert ve diğer bağımlılıklar kendi lisanslarına tabidir: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+TairaDPI is MIT licensed. WinDivert and the other dependencies have their own licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

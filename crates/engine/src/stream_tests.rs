@@ -633,3 +633,70 @@ proptest::proptest! {
         proptest::prop_assert_eq!(p.buffered_bytes(),0);
     }
 }
+
+/// The fixture's local port.
+const PORT: u16 = 50000;
+
+#[test]
+fn probe_rules_apply_only_to_their_port_and_only_while_held() {
+    let probes = Arc::<ProbeRules>::default();
+    let mut p = Processor::new(Profile::default())
+        .unwrap()
+        .with_probes(probes.clone());
+    let packet = fixture(false);
+    let mut pieces = |now| {
+        let mut out = vec![];
+        assert!(collect(&mut p, &mut packet.clone(), now, &mut out));
+        assert_stream(&packet, &out);
+        out.iter()
+            .map(|(bytes, _, _)| payload_len(bytes))
+            .collect::<Vec<_>>()
+    };
+    let whole = payload_len(&packet);
+    assert_eq!(pieces(0), [2, whole - 2]);
+
+    let untouched = probes.hold(([127, 0, 0, 1], PORT).into(), Rule::Untouched);
+    assert_eq!(pieces(1), [whole]);
+    drop(untouched);
+
+    let candidate = profile(SplitAt::Record1, SplitOrder::Reverse);
+    let other = [
+        probes.hold(([127, 0, 0, 1], PORT + 1).into(), Rule::Use(candidate)),
+        // The same number on IPv6 is another port.
+        probes.hold(
+            ([0, 0, 0, 0, 0, 0, 0, 1], PORT).into(),
+            Rule::Use(candidate),
+        ),
+    ];
+    assert_eq!(pieces(2), [2, whole - 2]);
+    let held = probes.hold(([127, 0, 0, 1], PORT).into(), Rule::Use(candidate));
+    assert_eq!(pieces(3), [whole - 1, 1]);
+    drop(held);
+    drop(other);
+    assert_eq!(pieces(4), [2, whole - 2]);
+}
+
+#[test]
+fn a_held_probe_flow_is_released_with_its_own_profile() {
+    let probes = Arc::<ProbeRules>::default();
+    let mut p = Processor::new(enabled())
+        .unwrap()
+        .with_probes(probes.clone());
+    let rule = probes.hold(
+        ([127, 0, 0, 1], PORT).into(),
+        Rule::Use(Profile {
+            split_at: SplitAt::Record1,
+            ..enabled()
+        }),
+    );
+    let mut out = vec![];
+    assert!(collect(&mut p, &mut first_segment(false), 0, &mut out));
+    assert!(out.is_empty());
+    // The probe ended, but its first segment is still held.
+    drop(rule);
+    assert!(p.expire(HOLD_TIMEOUT_MS, &mut |b, m, c| {
+        out.push((b.to_vec(), m, c));
+        true
+    }));
+    assert_eq!(payload_len(&out[0].0), 1);
+}
